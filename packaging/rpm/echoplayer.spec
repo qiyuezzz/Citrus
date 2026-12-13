@@ -1,6 +1,6 @@
 %global debug_package %{nil}
 
-%{!?pkg_version:%global pkg_version 0.1.0}
+%{!?pkg_version:%global pkg_version 0.2.0}
 %{!?pkg_release:%global pkg_release 1}
 
 Name:           echoplayer
