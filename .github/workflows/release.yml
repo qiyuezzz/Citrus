@@ -143,6 +143,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
       - name: Download package artifacts
         uses: actions/download-artifact@v8
         with:
@@ -153,6 +158,24 @@ jobs:
         working-directory: release-assets
         run: sha256sum *.deb *.rpm > SHA256SUMS.txt
 
+      - name: Prepare release notes
+        run: |
+          if [ -f CHANGELOG.md ]; then
+            awk -v tag="${GITHUB_REF_NAME}" '
+              $1 == "##" && $2 == tag { in_section = 1; next }
+              in_section && $1 == "##" { exit }
+              in_section { print }
+            ' CHANGELOG.md > release-notes.md
+          fi
+          if [ ! -s release-notes.md ]; then
+            PREV_TAG="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+            if [ -n "${PREV_TAG}" ]; then
+              git log "${PREV_TAG}..${GITHUB_REF_NAME}" --pretty=format:"- %s" > release-notes.md
+            else
+              git log -n 20 --pretty=format:"- %s" > release-notes.md
+            fi
+          fi
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,8 +183,17 @@ jobs:
         run: |
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
+            if [ -s release-notes.md ]; then
+              gh release edit "${GITHUB_REF_NAME}" --notes-file release-notes.md
+            fi
           else
-            gh release create "${GITHUB_REF_NAME}" release-assets/* \
-              --title "${GITHUB_REF_NAME}" \
-              --generate-notes
+            if [ -s release-notes.md ]; then
+              gh release create "${GITHUB_REF_NAME}" release-assets/* \
+                --title "${GITHUB_REF_NAME}" \
+                --notes-file release-notes.md
+            else
+              gh release create "${GITHUB_REF_NAME}" release-assets/* \
+                --title "${GITHUB_REF_NAME}" \
+                --generate-notes
+            fi
           fi

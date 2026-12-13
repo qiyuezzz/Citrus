@@ -10,6 +10,7 @@ mod settings;
 mod stream;
 mod theme;
 mod ui;
+mod update;
 
 use std::{cell::RefCell, rc::Rc, sync::Once};
 
@@ -95,6 +96,7 @@ fn main() -> glib::ExitCode {
         ui.window.present();
         ui.restore_account();
         ui.open(catalog::Page::Liked, false);
+        update::schedule_startup_check(&ui);
         active.replace(Some(ui));
     });
     let result = app.run();

@@ -73,6 +73,10 @@ impl Ui {
             .sync_create()
             .build();
 
+        let update_banner = adw::Banner::builder()
+            .button_label("查看更新")
+            .revealed(false)
+            .build();
         let banner = adw::Banner::builder()
             .title("QQ 音乐只返回了部分内容。")
             .revealed(false)
@@ -87,6 +91,7 @@ impl Ui {
         account_menu.append_section(None, &account_actions);
         let app_actions = gio::Menu::new();
         app_actions.append(Some("偏好设置"), Some("win.preferences"));
+        app_actions.append(Some("检查更新"), Some("win.check-updates"));
         app_actions.append(Some("关于 EchoPlayer"), Some("win.about"));
         app_actions.append(Some("退出"), Some("app.quit"));
         account_menu.append_section(None, &app_actions);
@@ -248,6 +253,7 @@ impl Ui {
         content_frame.set_hexpand(true);
         content_frame.add_top_bar(&content_header);
         content_frame.add_top_bar(&search_bar);
+        content_frame.add_top_bar(&update_banner);
         content_frame.add_top_bar(&banner);
         content_frame.set_content(Some(&content_stack));
 
@@ -341,6 +347,7 @@ impl Ui {
             player,
             theme,
             play_in_background: Cell::new(settings.play_in_background),
+            auto_check_updates: Cell::new(settings.auto_check_updates),
             remember_window_size: Cell::new(settings.remember_window_size),
             window_size: Cell::new(settings.window_size),
             account: RefCell::new(None),
@@ -356,6 +363,8 @@ impl Ui {
             window_title,
             search_bar,
             search,
+            update_banner,
+            available_update: RefCell::new(None),
             banner,
             sidebar_list,
             sidebar_pages,

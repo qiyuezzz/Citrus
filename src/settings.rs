@@ -107,6 +107,7 @@ pub struct Settings {
     pub cover_gradient: bool,
     pub top_bar_lyrics: bool,
     pub play_in_background: bool,
+    pub auto_check_updates: bool,
     pub remember_window_size: bool,
     pub window_size: WindowSize,
     pub play_mode: PlayMode,
@@ -118,6 +119,7 @@ impl Default for Settings {
             cover_gradient: true,
             top_bar_lyrics: true,
             play_in_background: false,
+            auto_check_updates: true,
             remember_window_size: true,
             window_size: WindowSize::default(),
             play_mode: PlayMode::Sequential,
@@ -159,6 +161,7 @@ impl Settings {
             cover_gradient: value["cover_gradient"].as_bool().unwrap_or(true),
             top_bar_lyrics: value["top_bar_lyrics"].as_bool().unwrap_or(true),
             play_in_background: value["play_in_background"].as_bool().unwrap_or(false),
+            auto_check_updates: value["auto_check_updates"].as_bool().unwrap_or(true),
             remember_window_size: value["remember_window_size"].as_bool().unwrap_or(true),
             window_size: WindowSize::clamped(window_width, window_height, window_maximized),
             play_mode: value["play_mode"]
@@ -173,6 +176,7 @@ impl Settings {
             "cover_gradient": self.cover_gradient,
             "top_bar_lyrics": self.top_bar_lyrics,
             "play_in_background": self.play_in_background,
+            "auto_check_updates": self.auto_check_updates,
             "remember_window_size": self.remember_window_size,
             "window_width": self.window_size.width,
             "window_height": self.window_size.height,
@@ -275,6 +279,42 @@ pub fn show(ui: &Rc<Ui>) {
     integration_group.add(&top_bar_row);
     page.add(&integration_group);
 
+    let update_group = adw::PreferencesGroup::builder().title("更新").build();
+    let auto_update_row = adw::SwitchRow::builder()
+        .title("启动时自动检查更新")
+        .subtitle("打开应用时在后台检查 GitHub Releases 是否有新版本")
+        .active(ui.auto_check_updates())
+        .build();
+    let weak_ui_auto_update = Rc::downgrade(ui);
+    auto_update_row.connect_active_notify(move |row| {
+        if let Some(ui) = weak_ui_auto_update.upgrade() {
+            ui.set_auto_check_updates(row.is_active());
+        }
+    });
+    update_group.add(&auto_update_row);
+
+    let check_now_btn = gtk::Button::with_label("立即检查");
+    check_now_btn.add_css_class("pill");
+    check_now_btn.set_valign(gtk::Align::Center);
+    let check_now_row = adw::ActionRow::builder()
+        .title("检查更新")
+        .subtitle(format!("当前版本 v{}", env!("CARGO_PKG_VERSION")))
+        .activatable_widget(&check_now_btn)
+        .build();
+    check_now_row.add_suffix(&check_now_btn);
+    let weak_ui_check = Rc::downgrade(ui);
+    let weak_dialog = dialog.downgrade();
+    check_now_btn.connect_clicked(move |_| {
+        if let Some(dialog) = weak_dialog.upgrade() {
+            dialog.close();
+        }
+        if let Some(ui) = weak_ui_check.upgrade() {
+            crate::update::show(&ui);
+        }
+    });
+    update_group.add(&check_now_row);
+    page.add(&update_group);
+
     dialog.add(&page);
     dialog.present(Some(&ui.window));
 }
@@ -303,6 +343,7 @@ mod tests {
     fn settings_default_and_json_roundtrip() {
         let defaults = Settings::default();
         assert!(!defaults.play_in_background);
+        assert!(defaults.auto_check_updates);
         assert!(defaults.remember_window_size);
         assert_eq!(defaults.window_size, WindowSize::default());
         assert_eq!(defaults.initial_window_size(), WindowSize::default());
@@ -311,6 +352,7 @@ mod tests {
         assert!(!legacy.cover_gradient);
         assert!(legacy.top_bar_lyrics);
         assert!(!legacy.play_in_background);
+        assert!(legacy.auto_check_updates);
         assert!(legacy.remember_window_size);
         assert_eq!(legacy.window_size, WindowSize::default());
         assert_eq!(legacy.play_mode, PlayMode::Shuffle);
@@ -321,6 +363,7 @@ mod tests {
                 cover_gradient: false,
                 top_bar_lyrics: false,
                 play_in_background: flag,
+                auto_check_updates: !flag,
                 remember_window_size: flag,
                 window_size,
                 play_mode: PlayMode::RepeatOne,

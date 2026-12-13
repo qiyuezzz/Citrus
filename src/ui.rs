@@ -65,6 +65,7 @@ pub struct Ui {
     pub player: Player,
     pub theme: Rc<CoverTheme>,
     play_in_background: Cell<bool>,
+    auto_check_updates: Cell<bool>,
     remember_window_size: Cell<bool>,
     window_size: Cell<WindowSize>,
     pub account: RefCell<Option<Account>>,
@@ -80,6 +81,8 @@ pub struct Ui {
     window_title: adw::WindowTitle,
     search_bar: gtk::SearchBar,
     search: gtk::SearchEntry,
+    update_banner: adw::Banner,
+    available_update: RefCell<Option<crate::update::ReleaseInfo>>,
     banner: adw::Banner,
     sidebar_list: gtk::ListBox,
     sidebar_pages: Vec<Page>,
@@ -160,6 +163,7 @@ impl Ui {
             cover_gradient: self.theme.is_enabled(),
             top_bar_lyrics: self.player.top_bar_lyrics(),
             play_in_background: self.play_in_background.get(),
+            auto_check_updates: self.auto_check_updates.get(),
             remember_window_size: self.remember_window_size.get(),
             window_size: self.window_size.get(),
             play_mode: self.player.play_mode(),
@@ -187,6 +191,15 @@ impl Ui {
 
     pub fn set_play_in_background(&self, enabled: bool) {
         self.play_in_background.set(enabled);
+        self.save_settings();
+    }
+
+    pub fn auto_check_updates(&self) -> bool {
+        self.auto_check_updates.get()
+    }
+
+    pub fn set_auto_check_updates(&self, enabled: bool) {
+        self.auto_check_updates.set(enabled);
         self.save_settings();
     }
 
@@ -223,6 +236,24 @@ impl Ui {
         if self.remember_window_size.get() {
             self.save_settings();
         }
+    }
+
+    pub fn available_update(&self) -> Option<crate::update::ReleaseInfo> {
+        self.available_update.borrow().clone()
+    }
+
+    pub fn set_available_update(&self, release: Option<crate::update::ReleaseInfo>) {
+        match &release {
+            Some(info) => {
+                self.update_banner
+                    .set_title(&format!("发现新版本 EchoPlayer {}", info.tag));
+                self.update_banner.set_revealed(true);
+            }
+            None => {
+                self.update_banner.set_revealed(false);
+            }
+        }
+        self.available_update.replace(release);
     }
 
     pub fn should_hide_on_close(&self) -> bool {

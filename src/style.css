@@ -191,6 +191,22 @@ button.mini-cover-button:focus-visible .mini-cover-overlay {
   padding: 20px 24px 28px;
 }
 
+.update-dialog-body {
+  padding: 20px 24px 28px;
+}
+
+.update-notes-frame {
+  padding: 0;
+}
+
+.update-notes-text {
+  padding: 12px 14px;
+}
+
+.update-command-box {
+  padding: 8px 10px;
+}
+
 /* 启用封面背景时让内容层透明，使底层模糊纹理可见。 */
 toolbarview.echo-shell.cover-gradient {
   background-color: transparent;

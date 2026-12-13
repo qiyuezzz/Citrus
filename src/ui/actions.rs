@@ -28,6 +28,16 @@ impl Ui {
         ));
         self.window.add_action(&preferences);
 
+        let check_updates = gio::SimpleAction::new("check-updates", None);
+        check_updates.connect_activate(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_, _| {
+                crate::update::show(&ui);
+            }
+        ));
+        self.window.add_action(&check_updates);
+
         let about = gio::SimpleAction::new("about", None);
         about.connect_activate(glib::clone!(
             #[weak(rename_to = ui)]
@@ -37,6 +47,8 @@ impl Ui {
                     .application_name("EchoPlayer")
                     .version(env!("CARGO_PKG_VERSION"))
                     .comments("使用 Rust、GTK4 与 libadwaita 编写的 QQ 音乐桌面播放器")
+                    .website("https://github.com/qiyuezzz/EchoPlayer")
+                    .issue_url("https://github.com/qiyuezzz/EchoPlayer/issues")
                     .application_icon(crate::APP_ID)
                     .build();
                 dialog.present(Some(&ui.window));
@@ -129,6 +141,14 @@ impl Ui {
                     }
                 }
             ));
+
+        self.update_banner.connect_button_clicked(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_| {
+                crate::update::show_cached_or_check(&ui);
+            }
+        ));
 
         self.back.connect_clicked(glib::clone!(
             #[weak(rename_to = ui)]
