@@ -19,7 +19,7 @@ pub(super) struct LyricsView {
     pub(super) header: gtk::Box,
     header_title: gtk::Label,
     header_subtitle: gtk::Label,
-    trans_toggle: gtk::ToggleButton,
+    pub(super) trans_toggle: gtk::ToggleButton,
     stack: gtk::Stack,
     status_label: gtk::Label,
     pub(super) scroll: gtk::ScrolledWindow,
@@ -33,7 +33,11 @@ pub(super) struct LyricsView {
 }
 
 impl LyricsView {
-    pub(super) fn new(show_translation: bool, max_width_chars: i32) -> Rc<Self> {
+    pub(super) fn new(
+        show_translation: bool,
+        max_width_chars: i32,
+        show_header: bool,
+    ) -> Rc<Self> {
         let root = column(10);
         root.set_vexpand(true);
         root.set_hexpand(true);
@@ -77,8 +81,10 @@ impl LyricsView {
         trans_toggle.add_css_class("lyrics-trans-toggle");
         trans_toggle.update_property(&[gtk::accessible::Property::Label("显示 / 隐藏翻译")]);
 
-        header.append(&meta);
-        header.append(&trans_toggle);
+        if show_header {
+            header.append(&meta);
+            header.append(&trans_toggle);
+        }
 
         let status_label = gtk::Label::builder()
             .label("播放歌曲后显示歌词")
@@ -106,18 +112,24 @@ impl LyricsView {
             .hexpand(true)
             .child(&list)
             .build();
+        scroll.add_css_class("lyrics-scroll");
+        let scroll_fade = fade_bin::FadeBin::new(&scroll);
 
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .transition_duration(120)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
             .vexpand(true)
             .hexpand(true)
             .build();
         stack.add_named(&status_label, Some("status"));
-        stack.add_named(&scroll, Some("list"));
+        stack.add_named(&scroll_fade, Some("list"));
         stack.set_visible_child_name("status");
 
-        root.append(&header);
+        if show_header {
+            root.append(&header);
+        }
         root.append(&stack);
 
         let view = Rc::new(Self {
@@ -305,6 +317,126 @@ impl LyricsView {
                     self.programmatic_scroll.set(false);
                 }
             }
+        }
+    }
+}
+
+mod fade_bin {
+    use std::cell::RefCell;
+
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+    use gtk::{gdk, glib, graphene, gsk};
+
+    pub(super) fn fade_stops(height: f32) -> (f32, f32) {
+        if !height.is_finite() || height <= 1.0 {
+            return (0.0, 1.0);
+        }
+        let top = (36.0 / height).clamp(0.0, 0.35);
+        let bottom = (1.0 - (28.0 / height).clamp(0.0, 0.35)).max(top);
+        (top, bottom)
+    }
+
+    mod imp {
+        use super::*;
+
+        #[derive(Default)]
+        pub struct FadeBin {
+            pub(super) child: RefCell<Option<gtk::Widget>>,
+        }
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for FadeBin {
+            const NAME: &'static str = "EchoLyricsFadeBin";
+            type Type = super::FadeBin;
+            type ParentType = gtk::Widget;
+        }
+
+        impl ObjectImpl for FadeBin {
+            fn constructed(&self) {
+                self.parent_constructed();
+                let obj = self.obj();
+                obj.set_layout_manager(Some(gtk::BinLayout::new()));
+                obj.set_overflow(gtk::Overflow::Hidden);
+            }
+
+            fn dispose(&self) {
+                if let Some(child) = self.child.borrow_mut().take() {
+                    child.unparent();
+                }
+            }
+        }
+
+        impl WidgetImpl for FadeBin {
+            fn snapshot(&self, snapshot: &gtk::Snapshot) {
+                let obj = self.obj();
+                let child = self.child.borrow();
+                let Some(child) = child.as_ref() else {
+                    return;
+                };
+                let width = obj.width() as f32;
+                let height = obj.height() as f32;
+                if width <= 0.0 || height <= 0.0 {
+                    obj.snapshot_child(child, snapshot);
+                    return;
+                }
+
+                let (top, bottom) = fade_stops(height);
+                let bounds = graphene::Rect::new(0.0, 0.0, width, height);
+                let start = graphene::Point::new(0.0, 0.0);
+                let end = graphene::Point::new(0.0, height);
+                let clear = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
+                let opaque = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
+                let stops = [
+                    gsk::ColorStop::new(0.0, clear),
+                    gsk::ColorStop::new(top, opaque),
+                    gsk::ColorStop::new(bottom, opaque),
+                    gsk::ColorStop::new(1.0, clear),
+                ];
+
+                snapshot.push_mask(gsk::MaskMode::Alpha);
+                snapshot.append_linear_gradient(&bounds, &start, &end, &stops);
+                snapshot.pop();
+                obj.snapshot_child(child, snapshot);
+                snapshot.pop();
+            }
+        }
+    }
+
+    glib::wrapper! {
+        pub struct FadeBin(ObjectSubclass<imp::FadeBin>)
+            @extends gtk::Widget,
+            @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+    }
+
+    impl FadeBin {
+        pub fn new(child: &impl IsA<gtk::Widget>) -> Self {
+            let obj: Self = glib::Object::new();
+            obj.set_hexpand(true);
+            obj.set_vexpand(true);
+            let widget = child.upcast_ref::<gtk::Widget>().clone();
+            widget.set_parent(&obj);
+            obj.imp().child.replace(Some(widget));
+            obj
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::fade_stops;
+
+        #[test]
+        fn computes_monotonic_vertical_fade_stops() {
+            assert_eq!(fade_stops(0.0), (0.0, 1.0));
+            assert_eq!(fade_stops(f32::NAN), (0.0, 1.0));
+
+            let (small_top, small_bottom) = fade_stops(60.0);
+            assert!(small_top > 0.0 && small_top <= 0.35);
+            assert!(small_bottom >= small_top && small_bottom < 1.0);
+
+            let (top, bottom) = fade_stops(360.0);
+            assert!((top - 0.1).abs() < 1e-5);
+            assert!((bottom - (1.0 - 28.0 / 360.0)).abs() < 1e-5);
         }
     }
 }

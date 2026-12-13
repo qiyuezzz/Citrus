@@ -139,19 +139,19 @@ impl Card {
 
 pub fn channel_links() -> Vec<Card> {
     vec![
-        Card::link(Page::NewSongs, "", "media-optical-symbolic"),
-        Card::link(Page::Charts, "", "view-list-ordered-symbolic"),
-        Card::link(Page::Categories, "", "folder-music-symbolic"),
-        Card::link(Page::Radios, "", "network-wireless-symbolic"),
+        Card::link(Page::NewSongs, "最新发行单曲", "media-optical-symbolic"),
+        Card::link(Page::Charts, "热门与飙升榜单", "view-list-ordered-symbolic"),
+        Card::link(Page::Categories, "按风格与场景浏览", "folder-music-symbolic"),
+        Card::link(Page::Radios, "主题与心情电台", "network-wireless-symbolic"),
     ]
 }
 
 pub fn library_links() -> Vec<Card> {
     vec![
-        Card::link(Page::Liked, "", "starred-symbolic"),
-        Card::link(Page::Daily, "", "x-office-calendar-symbolic"),
-        Card::link(Page::Guess, "", "audio-headphones-symbolic"),
-        Card::link(Page::PersonalFm, "", "network-wireless-symbolic"),
+        Card::link(Page::Liked, "点过红心的歌曲", "starred-symbolic"),
+        Card::link(Page::Daily, "每日精选推荐", "x-office-calendar-symbolic"),
+        Card::link(Page::Guess, "按口味连续推荐", "audio-headphones-symbolic"),
+        Card::link(Page::PersonalFm, "随心漫游播放", "network-wireless-symbolic"),
     ]
 }
 

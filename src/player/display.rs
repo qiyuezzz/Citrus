@@ -5,7 +5,7 @@ use crate::catalog::time;
 use adw::prelude::*;
 
 impl Player {
-    pub(super) fn set_titles(&self, title: &str, subtitle: &str, album: &str) {
+    pub(super) fn set_titles(&self, title: &str, subtitle: &str) {
         let tip = if title == "尚未播放" || title.is_empty() {
             None
         } else {
@@ -13,9 +13,6 @@ impl Player {
         };
         self.title.set_text(title);
         self.title.set_tooltip_text(tip);
-        self.subtitle.set_text(subtitle);
-        self.album.set_text(album);
-        self.album.set_visible(!album.is_empty());
 
         self.mini_title.set_text(title);
         self.mini_title.set_tooltip_text(tip);
@@ -23,7 +20,6 @@ impl Player {
     }
 
     pub(super) fn set_subtitle(&self, subtitle: &str) {
-        self.subtitle.set_text(subtitle);
         self.mini_subtitle.set_text(subtitle);
     }
 

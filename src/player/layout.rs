@@ -8,6 +8,8 @@ use gtk::pango;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+const SIDE_COVER_SIZE: i32 = 172;
+
 fn build_timeline(adjustment: &gtk::Adjustment) -> (gtk::Box, gtk::Scale, gtk::Label, gtk::Label) {
     let seek = gtk::Scale::new(gtk::Orientation::Horizontal, Some(adjustment));
     seek.add_css_class("seek-scale");
@@ -107,111 +109,44 @@ impl Player {
     pub fn new(top_bar_lyrics: bool, play_mode: PlayMode) -> Self {
         let mode_button = flat_circular_button(play_mode.icon_name(), play_mode.label());
 
-        let lyrics_toggle = gtk::ToggleButton::builder()
-            .icon_name("media-view-subtitles-symbolic")
-            .tooltip_text("歌词 (Ctrl+L)")
-            .build();
-        lyrics_toggle.add_css_class("flat");
-        lyrics_toggle.update_property(&[gtk::accessible::Property::Label("歌词")]);
-
         let heart = icon_button("non-starred-symbolic", "登录后可操作红心");
         heart.add_css_class("flat");
+
+        let lyrics_view = LyricsView::new(true, 20, false);
 
         let side_header = adw::HeaderBar::builder()
             .show_start_title_buttons(false)
             .show_end_title_buttons(true)
             .show_title(false)
             .build();
-        side_header.pack_start(&lyrics_toggle);
         side_header.pack_start(&heart);
+        side_header.pack_start(&lyrics_view.trans_toggle);
 
-        let (cover, picture) = artwork_box("audio-x-generic-symbolic", 236);
-        cover.set_size_request(236, 236);
+        let (cover, picture) = artwork_box("audio-x-generic-symbolic", SIDE_COVER_SIZE);
+        cover.set_size_request(SIDE_COVER_SIZE, SIDE_COVER_SIZE);
         cover.set_hexpand(false);
         cover.set_vexpand(false);
         cover.set_halign(gtk::Align::Center);
         cover.set_valign(gtk::Align::Center);
         cover.add_css_class("now-playing-cover");
 
-        let metadata = column(4);
-        metadata.set_halign(gtk::Align::Fill);
         let title = gtk::Label::builder()
             .label("尚未播放")
             .xalign(0.5)
             .justify(gtk::Justification::Center)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .lines(2)
+            .single_line_mode(true)
             .width_chars(1)
-            .max_width_chars(14)
+            .max_width_chars(16)
             .ellipsize(pango::EllipsizeMode::End)
             .build();
         title.add_css_class("title-2");
 
-        let subtitle = gtk::Label::builder()
-            .label("")
-            .xalign(0.5)
-            .justify(gtk::Justification::Center)
-            .width_chars(1)
-            .max_width_chars(18)
-            .ellipsize(pango::EllipsizeMode::End)
-            .build();
-        subtitle.add_css_class("body");
-        subtitle.add_css_class("dim-label");
-
-        let album = gtk::Label::builder()
-            .label("")
-            .xalign(0.5)
-            .justify(gtk::Justification::Center)
-            .width_chars(1)
-            .max_width_chars(18)
-            .ellipsize(pango::EllipsizeMode::End)
-            .visible(false)
-            .build();
-        album.add_css_class("caption");
-        album.add_css_class("dim-label");
-
-        metadata.append(&title);
-        metadata.append(&subtitle);
-        metadata.append(&album);
-
-        let lyric_preview_label = gtk::Label::builder()
-            .label("")
-            .xalign(0.5)
-            .justify(gtk::Justification::Center)
-            .ellipsize(pango::EllipsizeMode::End)
-            .width_chars(1)
-            .max_width_chars(18)
-            .build();
-        lyric_preview_label.add_css_class("caption");
-        let lyric_preview = gtk::Button::builder()
-            .child(&lyric_preview_label)
-            .tooltip_text("查看同步歌词")
-            .halign(gtk::Align::Center)
-            .visible(false)
-            .build();
-        lyric_preview.add_css_class("flat");
-        lyric_preview.add_css_class("lyric-preview-button");
-
-        let cover_stage = column(16);
-        cover_stage.set_valign(gtk::Align::Center);
+        let cover_stage = column(10);
+        cover_stage.set_valign(gtk::Align::Start);
         cover_stage.set_halign(gtk::Align::Fill);
-        cover_stage.set_vexpand(true);
+        cover_stage.set_vexpand(false);
         cover_stage.append(&cover);
-        cover_stage.append(&metadata);
-        cover_stage.append(&lyric_preview);
-
-        let lyrics_view = LyricsView::new(true, 18);
-
-        let stage_stack = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .transition_duration(150)
-            .vexpand(true)
-            .hexpand(true)
-            .build();
-        stage_stack.add_named(&cover_stage, Some("cover"));
-        stage_stack.add_named(&lyrics_view.root, Some("lyrics"));
-        stage_stack.set_visible_child_name("cover");
+        cover_stage.append(&title);
 
         let seek_adjustment = gtk::Adjustment::new(0.0, 0.0, 1.0, 0.1, 5.0, 0.0);
         let (timeline_box, seek, elapsed, total) = build_timeline(&seek_adjustment);
@@ -226,12 +161,13 @@ impl Player {
 
         let controls = build_transport_bar(&mode_button, &previous, &toggle, &next, &volume_button);
 
-        let body = column(18);
+        let body = column(12);
         body.add_css_class("now-playing-body");
         body.set_valign(gtk::Align::Fill);
         body.set_halign(gtk::Align::Fill);
         body.set_vexpand(true);
-        body.append(&stage_stack);
+        body.append(&cover_stage);
+        body.append(&lyrics_view.root);
         body.append(&timeline_box);
         body.append(&controls);
 
@@ -376,7 +312,7 @@ impl Player {
             .build();
         sheet_header.pack_start(&sheet_close);
 
-        let sheet_lyrics = LyricsView::new(true, 36);
+        let sheet_lyrics = LyricsView::new(true, 36, true);
         let (sheet_cover, sheet_picture) = artwork_box("audio-x-generic-symbolic", 52);
         sheet_cover.set_size_request(52, 52);
         sheet_cover.set_hexpand(false);
@@ -444,14 +380,8 @@ impl Player {
             seek_target: Cell::new(None),
             seek_timer: RefCell::new(None),
             title,
-            subtitle,
-            album,
             cover,
             picture: RefCell::new(picture),
-            stage_stack,
-            lyrics_toggle,
-            lyric_preview,
-            lyric_preview_label,
             lyrics_view,
             sheet_close,
             sheet_cover,

@@ -50,14 +50,8 @@ pub struct Player {
     seek_target: Cell<Option<f64>>,
     seek_timer: RefCell<Option<glib::SourceId>>,
     title: gtk::Label,
-    subtitle: gtk::Label,
-    album: gtk::Label,
     cover: gtk::Overlay,
     picture: RefCell<gtk::Picture>,
-    stage_stack: gtk::Stack,
-    lyrics_toggle: gtk::ToggleButton,
-    lyric_preview: gtk::Button,
-    lyric_preview_label: gtk::Label,
     lyrics_view: Rc<LyricsView>,
     sheet_close: gtk::Button,
     sheet_cover: gtk::Overlay,
@@ -138,7 +132,7 @@ impl Player {
         self.mpris_art_url.replace(None);
         self.reset_lyrics("尚未播放", "", "播放歌曲后显示歌词");
         self.stop_media();
-        self.set_titles("尚未播放", "", "");
+        self.set_titles("尚未播放", "");
         self.fresh_pictures();
         self.set_heart(HeartState::LoggedOut);
         self.buttons();

@@ -58,20 +58,6 @@ impl Player {
                 ),
             );
         }
-        self.lyrics_toggle.connect_toggled(glib::clone!(
-            #[weak]
-            ui,
-            move |btn| {
-                ui.player.show_lyrics_page(btn.is_active());
-            }
-        ));
-        self.lyric_preview.connect_clicked(glib::clone!(
-            #[weak]
-            ui,
-            move |_| {
-                ui.player.lyrics_toggle.set_active(true);
-            }
-        ));
         self.mini_cover_button.connect_clicked(glib::clone!(
             #[weak]
             ui,

@@ -316,6 +316,8 @@ impl Ui {
         let window_stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::OverUpDown)
             .transition_duration(260)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
             .hexpand(true)
             .vexpand(true)
             .build();
@@ -369,7 +371,6 @@ impl Ui {
             card_grid: RefCell::new(None),
             next_cursor: Cell::new(None),
             loading_more: Cell::new(false),
-            auto_load_all: Cell::new(false),
             loaded_pages: Cell::new(1),
             queue_feed: RefCell::new(None),
         });

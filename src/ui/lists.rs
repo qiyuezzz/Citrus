@@ -85,6 +85,10 @@ impl Ui {
     }
 
     pub(super) fn cards(self: &Rc<Self>, cards: Vec<Card>, container: &gtk::Box, shortcuts: bool) {
+        if shortcuts {
+            self.shortcut_grid(cards, container);
+            return;
+        }
         let grid = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .homogeneous(true)
@@ -94,64 +98,112 @@ impl Ui {
             .row_spacing(12)
             .build();
         grid.add_css_class("card-grid");
-        self.append_cards(&grid, cards, shortcuts);
+        self.append_cards(&grid, cards);
         container.append(&grid);
-        if !shortcuts {
-            self.card_grid.replace(Some(grid));
-        }
+        self.card_grid.replace(Some(grid));
     }
 
-    pub(super) fn append_cards(
-        self: &Rc<Self>,
-        grid: &gtk::FlowBox,
-        cards: Vec<Card>,
-        shortcuts: bool,
-    ) {
+    fn shortcut_grid(self: &Rc<Self>, cards: Vec<Card>, container: &gtk::Box) {
+        let grid = gtk::Grid::builder()
+            .column_homogeneous(true)
+            .row_homogeneous(true)
+            .column_spacing(12)
+            .row_spacing(12)
+            .hexpand(true)
+            .build();
+        grid.add_css_class("shortcut-grid");
+
+        for (index, card) in cards.into_iter().enumerate() {
+            let button = gtk::Button::new();
+            button.add_css_class("card");
+            button.add_css_class("shortcut-tile");
+            button.set_hexpand(true);
+
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.set_valign(gtk::Align::Center);
+
+            let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            badge.add_css_class("shortcut-icon");
+            badge.set_size_request(38, 38);
+            badge.set_hexpand(false);
+            badge.set_vexpand(false);
+            badge.set_halign(gtk::Align::Start);
+            badge.set_valign(gtk::Align::Center);
+
+            let icon = gtk::Image::from_icon_name(card.icon);
+            icon.set_pixel_size(18);
+            icon.set_hexpand(true);
+            icon.set_halign(gtk::Align::Center);
+            icon.set_valign(gtk::Align::Center);
+            badge.append(&icon);
+
+            let text_col = column(2);
+            text_col.set_hexpand(true);
+            text_col.set_valign(gtk::Align::Center);
+            let title = label(&card.title, "heading");
+            title.set_width_chars(1);
+            title.set_hexpand(true);
+            text_col.append(&title);
+            if !card.subtitle.is_empty() {
+                let sub = label(&card.subtitle, "caption");
+                sub.add_css_class("dim-label");
+                sub.set_width_chars(1);
+                sub.set_hexpand(true);
+                text_col.append(&sub);
+            }
+
+            let arrow = gtk::Image::from_icon_name("go-next-symbolic");
+            arrow.add_css_class("dim-label");
+            arrow.set_valign(gtk::Align::Center);
+            arrow.set_hexpand(false);
+
+            row.append(&badge);
+            row.append(&text_col);
+            row.append(&arrow);
+            button.set_child(Some(&row));
+            button.set_tooltip_text(Some(&card.title));
+
+            let target = card.target;
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                move |_| {
+                    ui.open(target.clone(), true);
+                }
+            ));
+
+            let col = (index % 2) as i32;
+            let grid_row = (index / 2) as i32;
+            grid.attach(&button, col, grid_row, 1, 1);
+        }
+
+        container.append(&grid);
+    }
+
+    pub(super) fn append_cards(self: &Rc<Self>, grid: &gtk::FlowBox, cards: Vec<Card>) {
         for card in cards {
             let button = gtk::Button::new();
             button.add_css_class("card");
-            if shortcuts {
-                button.add_css_class("shortcut-tile");
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-                row.set_valign(gtk::Align::Center);
-                let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                badge.add_css_class("shortcut-icon");
-                badge.set_valign(gtk::Align::Center);
-                let icon = gtk::Image::from_icon_name(card.icon);
-                icon.set_hexpand(true);
-                icon.set_halign(gtk::Align::Center);
-                badge.append(&icon);
-                let title = label(&card.title, "heading");
-                title.set_width_chars(1);
-                title.set_hexpand(true);
-                let arrow = gtk::Image::from_icon_name("go-next-symbolic");
-                arrow.add_css_class("dim-label");
-                row.append(&badge);
-                row.append(&title);
-                row.append(&arrow);
-                button.set_child(Some(&row));
-            } else {
-                button.add_css_class("media-card");
-                let content = column(8);
-                let cover = artwork_box(card.icon, 148);
-                cover.0.set_size_request(116, 148);
-                cover.0.set_hexpand(true);
-                content.append(&cover.0);
-                let title = label(&card.title, "heading");
-                title.set_width_chars(1);
-                title.set_max_width_chars(14);
-                content.append(&title);
-                if !card.subtitle.is_empty() {
-                    let sub = label(&card.subtitle, "caption");
-                    sub.add_css_class("dim-label");
-                    sub.set_width_chars(1);
-                    sub.set_max_width_chars(14);
-                    content.append(&sub);
-                }
-                button.set_child(Some(&content));
-                if !card.cover.is_empty() {
-                    self.artwork(card.cover, &cover.1);
-                }
+            button.add_css_class("media-card");
+            let content = column(8);
+            let cover = artwork_box(card.icon, 148);
+            cover.0.set_size_request(116, 148);
+            cover.0.set_hexpand(true);
+            content.append(&cover.0);
+            let title = label(&card.title, "heading");
+            title.set_width_chars(1);
+            title.set_max_width_chars(14);
+            content.append(&title);
+            if !card.subtitle.is_empty() {
+                let sub = label(&card.subtitle, "caption");
+                sub.add_css_class("dim-label");
+                sub.set_width_chars(1);
+                sub.set_max_width_chars(14);
+                content.append(&sub);
+            }
+            button.set_child(Some(&content));
+            if !card.cover.is_empty() {
+                self.artwork(card.cover, &cover.1);
             }
             button.set_tooltip_text(Some(&card.title));
             let target = card.target;
@@ -256,16 +308,7 @@ impl Ui {
                 self,
                 move |_| {
                     let snapshot = Rc::new(queue.borrow().clone());
-                    let qid = ui.play_queue(snapshot, 0);
-                    if let Some(view) = ui.track_list.borrow().as_ref() {
-                        view.queue_id.set(Some(qid));
-                    }
-                    if ui.next_cursor.get().is_some() {
-                        ui.auto_load_all.set(true);
-                        if !ui.loading_more.get() {
-                            ui.load_more();
-                        }
-                    }
+                    ui.play_track_list(snapshot, 0);
                 }
             ));
             self.tools.append(&play);
@@ -295,31 +338,7 @@ impl Ui {
             move |_, child| {
                 if let Ok(index) = usize::try_from(child.index()) {
                     let snapshot = Rc::new(queue.borrow().clone());
-                    let qid = ui.play_queue(snapshot, index);
-                    let current_page = {
-                        let view_ref = ui.track_list.borrow();
-                        if let Some(view) = view_ref.as_ref() {
-                            view.queue_id.set(Some(qid));
-                            Some(view.page.clone())
-                        } else {
-                            None
-                        }
-                    };
-                    if let Some(feed_page) = current_page.filter(Page::is_continuous_feed) {
-                        ui.queue_feed.replace(Some(QueueFeed {
-                            queue_id: qid,
-                            page: feed_page,
-                            next_cursor: ui.next_cursor.get(),
-                            loading: ui.loading_more.get(),
-                            advance_when_loaded: false,
-                        }));
-                        ui.maybe_prefetch_queue(false);
-                    } else if ui.next_cursor.get().is_some() {
-                        ui.auto_load_all.set(true);
-                        if !ui.loading_more.get() {
-                            ui.load_more();
-                        }
-                    }
+                    ui.play_track_list(snapshot, index);
                 }
             }
         ));
@@ -331,5 +350,40 @@ impl Ui {
             rows: track_rows,
             queue_id: Cell::new(None),
         }));
+    }
+
+    fn play_track_list(self: &Rc<Self>, queue: Rc<Vec<Track>>, index: usize) {
+        let qid = self.play_queue(queue, index);
+        let current_page = {
+            let view_ref = self.track_list.borrow();
+            if let Some(view) = view_ref.as_ref() {
+                if view.page.is_continuous_feed() {
+                    view.queue_id.set(Some(qid));
+                } else {
+                    view.queue_id.set(None);
+                }
+                Some(view.page.clone())
+            } else {
+                None
+            }
+        };
+        let Some(page) = current_page else {
+            return;
+        };
+        if page.is_continuous_feed() {
+            self.queue_feed.replace(Some(QueueFeed {
+                queue_id: qid,
+                page,
+                next_cursor: self.next_cursor.get(),
+                loading: self.loading_more.get(),
+                advance_when_loaded: false,
+            }));
+            self.maybe_prefetch_queue(false);
+        } else if let Some(next) = self.next_cursor.get() {
+            let remaining = super::remaining_auto_pages(self.loaded_pages.get());
+            if remaining > 0 {
+                self.continue_queue_load(page, next, qid, remaining);
+            }
+        }
     }
 }

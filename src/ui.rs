@@ -100,7 +100,6 @@ pub struct Ui {
     card_grid: RefCell<Option<gtk::FlowBox>>,
     next_cursor: Cell<Option<u64>>,
     loading_more: Cell<bool>,
-    auto_load_all: Cell<bool>,
     loaded_pages: Cell<usize>,
     queue_feed: RefCell<Option<QueueFeed>>,
 }
@@ -238,4 +237,20 @@ fn primary_menu(model: &gio::Menu) -> (gtk::MenuButton, AccountMenuHeader) {
         .build();
     menu.update_property(&[gtk::accessible::Property::Label("主菜单")]);
     (menu, header)
+}
+
+pub(super) fn remaining_auto_pages(loaded_pages: usize) -> usize {
+    MAX_AUTO_PAGES.saturating_sub(loaded_pages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_AUTO_PAGES, remaining_auto_pages};
+
+    #[test]
+    fn remaining_auto_pages_saturates_at_limit() {
+        assert_eq!(remaining_auto_pages(1), 19);
+        assert_eq!(remaining_auto_pages(MAX_AUTO_PAGES), 0);
+        assert_eq!(remaining_auto_pages(MAX_AUTO_PAGES + 5), 0);
+    }
 }

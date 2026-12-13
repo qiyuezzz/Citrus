@@ -65,7 +65,6 @@ impl Ui {
         self.card_grid.replace(None);
         self.next_cursor.set(None);
         self.loading_more.set(false);
-        self.auto_load_all.set(false);
         self.loaded_pages.set(1);
         clear(&self.tools);
         clear(&self.results);

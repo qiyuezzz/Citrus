@@ -42,8 +42,9 @@ impl CoverTheme {
                 .build()
         };
 
-        let bg_back = make_layer(gtk::ContentFit::Cover, 1.0);
-        let bg_front = make_layer(gtk::ContentFit::Cover, 0.0);
+        let bg_back = make_layer(gtk::ContentFit::Fill, 1.0);
+        let bg_front = make_layer(gtk::ContentFit::Fill, 0.0);
+        bg_front.set_visible(false);
         let backdrop = gtk::Overlay::new();
         backdrop.set_hexpand(true);
         backdrop.set_vexpand(true);
@@ -53,6 +54,7 @@ impl CoverTheme {
 
         let drawer_back = make_layer(gtk::ContentFit::Fill, 1.0);
         let drawer_front = make_layer(gtk::ContentFit::Fill, 0.0);
+        drawer_front.set_visible(false);
         let drawer_backdrop = gtk::Overlay::new();
         drawer_backdrop.set_hexpand(true);
         drawer_backdrop.set_vexpand(true);
@@ -60,8 +62,9 @@ impl CoverTheme {
         drawer_backdrop.set_child(Some(&drawer_back));
         drawer_backdrop.add_overlay(&drawer_front);
 
-        let sheet_back = make_layer(gtk::ContentFit::Cover, 1.0);
-        let sheet_front = make_layer(gtk::ContentFit::Cover, 0.0);
+        let sheet_back = make_layer(gtk::ContentFit::Fill, 1.0);
+        let sheet_front = make_layer(gtk::ContentFit::Fill, 0.0);
+        sheet_front.set_visible(false);
         let sheet_backdrop = gtk::Overlay::new();
         sheet_backdrop.set_hexpand(true);
         sheet_backdrop.set_vexpand(true);
@@ -99,14 +102,9 @@ impl CoverTheme {
                 let tex = cover.to_texture(dark);
                 let drawer_tex = cover.to_drawer_texture(dark);
                 theme.bg_back.set_paintable(Some(&tex));
-                theme.bg_front.set_paintable(Some(&tex));
-                theme.bg_front.set_opacity(1.0);
                 theme.drawer_back.set_paintable(Some(&drawer_tex));
-                theme.drawer_front.set_paintable(Some(&drawer_tex));
-                theme.drawer_front.set_opacity(1.0);
                 theme.sheet_back.set_paintable(Some(&tex));
-                theme.sheet_front.set_paintable(Some(&tex));
-                theme.sheet_front.set_opacity(1.0);
+                theme.finish_front_layers();
             }
         });
         theme
@@ -146,6 +144,14 @@ impl CoverTheme {
         }
     }
 
+    fn finish_front_layers(&self) {
+        for layer in [&self.bg_front, &self.drawer_front, &self.sheet_front] {
+            layer.set_visible(false);
+            layer.set_paintable(None::<&gdk::Paintable>);
+            layer.set_opacity(0.0);
+        }
+    }
+
     fn clear_visuals(&self) {
         self.anim_id.set(self.anim_id.get() + 1);
         self.shell.remove_css_class("cover-gradient");
@@ -154,14 +160,9 @@ impl CoverTheme {
         self.drawer_backdrop.set_visible(false);
         self.sheet_backdrop.set_visible(false);
         self.bg_back.set_paintable(None::<&gdk::Paintable>);
-        self.bg_front.set_paintable(None::<&gdk::Paintable>);
-        self.bg_front.set_opacity(0.0);
         self.drawer_back.set_paintable(None::<&gdk::Paintable>);
-        self.drawer_front.set_paintable(None::<&gdk::Paintable>);
-        self.drawer_front.set_opacity(0.0);
         self.sheet_back.set_paintable(None::<&gdk::Paintable>);
-        self.sheet_front.set_paintable(None::<&gdk::Paintable>);
-        self.sheet_front.set_opacity(0.0);
+        self.finish_front_layers();
     }
 
     fn crossfade_to(self: &Rc<Self>, cover: &BlurredCover) {
@@ -171,14 +172,16 @@ impl CoverTheme {
         let drawer_tex = cover.to_drawer_texture(dark);
 
         if self.backdrop.is_visible() {
-            if let Some(prev) = self.bg_front.paintable() {
-                self.bg_back.set_paintable(Some(&prev));
-            }
-            if let Some(prev_drawer) = self.drawer_front.paintable() {
-                self.drawer_back.set_paintable(Some(&prev_drawer));
-            }
-            if let Some(prev_sheet) = self.sheet_front.paintable() {
-                self.sheet_back.set_paintable(Some(&prev_sheet));
+            if self.bg_front.is_visible() && self.bg_front.opacity() >= 0.5 {
+                if let Some(prev) = self.bg_front.paintable() {
+                    self.bg_back.set_paintable(Some(&prev));
+                }
+                if let Some(prev_drawer) = self.drawer_front.paintable() {
+                    self.drawer_back.set_paintable(Some(&prev_drawer));
+                }
+                if let Some(prev_sheet) = self.sheet_front.paintable() {
+                    self.sheet_back.set_paintable(Some(&prev_sheet));
+                }
             }
         } else {
             self.bg_back.set_paintable(None::<&gdk::Paintable>);
@@ -188,10 +191,13 @@ impl CoverTheme {
 
         self.bg_front.set_paintable(Some(&next_tex));
         self.bg_front.set_opacity(0.0);
+        self.bg_front.set_visible(true);
         self.drawer_front.set_paintable(Some(&drawer_tex));
         self.drawer_front.set_opacity(0.0);
+        self.drawer_front.set_visible(true);
         self.sheet_front.set_paintable(Some(&next_tex));
         self.sheet_front.set_opacity(0.0);
+        self.sheet_front.set_visible(true);
         self.backdrop.set_visible(true);
         self.drawer_backdrop.set_visible(self.drawer_mode.get());
         self.sheet_backdrop.set_visible(true);
@@ -220,6 +226,7 @@ impl CoverTheme {
                 theme.bg_back.set_paintable(Some(&next_tex));
                 theme.drawer_back.set_paintable(Some(&drawer_tex));
                 theme.sheet_back.set_paintable(Some(&next_tex));
+                theme.finish_front_layers();
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue

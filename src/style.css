@@ -17,7 +17,7 @@
 
 button.shortcut-tile {
   min-width: 0;
-  padding: 10px 14px;
+  padding: 12px 12px;
 }
 
 .shortcut-icon {
@@ -86,11 +86,11 @@ flowboxchild.track-list-row:hover .track-play-overlay {
 }
 
 .now-playing-body {
-  padding: 16px 28px 32px;
+  padding: 6px 24px 24px;
 }
 
 .now-playing-cover {
-  border-radius: 14px;
+  border-radius: 12px;
   box-shadow: 0 12px 28px alpha(black, 0.22), 0 2px 6px alpha(black, 0.10);
 }
 
@@ -227,17 +227,7 @@ toolbarview.echo-shell.cover-gradient {
   background-color: alpha(@card_bg_color, 0.60);
 }
 
-/* 歌词预览、原文与译文的行样式。 */
-.lyric-preview-button {
-  padding: 4px 12px;
-  border-radius: 999px;
-  opacity: 0.78;
-}
-
-.lyric-preview-button:hover {
-  opacity: 1;
-}
-
+/* 歌词原文与译文的行样式。 */
 .lyrics-header {
   padding: 2px 4px 6px;
 }
@@ -250,7 +240,13 @@ toolbarview.echo-shell.cover-gradient {
 
 list.lyrics-list {
   background-color: transparent;
-  padding: 48px 4px;
+  padding: 36px 4px;
+}
+
+scrolledwindow.lyrics-scroll > undershoot.top,
+scrolledwindow.lyrics-scroll > undershoot.bottom {
+  background: none;
+  box-shadow: none;
 }
 
 list.lyrics-list > row {

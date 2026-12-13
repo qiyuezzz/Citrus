@@ -151,7 +151,7 @@ impl Ui {
         } else {
             &track.artist
         };
-        player.set_titles(&track.title, initial_artist, &track.album);
+        player.set_titles(&track.title, initial_artist);
         player.buttons();
         player.sync_time();
         self.report("");

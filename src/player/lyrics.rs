@@ -12,8 +12,7 @@ use std::time::Duration;
 impl Player {
     pub fn toggle_lyrics_view(&self, ui: &Rc<Ui>) {
         if self.side_panel.is_visible() {
-            let next = !self.lyrics_toggle.is_active();
-            self.lyrics_toggle.set_active(next);
+            self.lyrics_view.set_active(self.active_lyric.get(), true);
         } else {
             ui.set_lyrics_sheet_open(!ui.is_lyrics_sheet_open());
         }
@@ -35,18 +34,6 @@ impl Player {
         });
     }
 
-    pub(super) fn show_lyrics_page(&self, show: bool) {
-        self.stage_stack
-            .set_visible_child_name(if show { "lyrics" } else { "cover" });
-        if show {
-            let view = self.lyrics_view.clone();
-            let active = self.active_lyric.clone();
-            glib::idle_add_local_once(move || {
-                view.set_active(active.get(), true);
-            });
-        }
-    }
-
     pub(super) fn set_translation_visible(&self, visible: bool) {
         self.show_translation.set(visible);
         self.lyrics_view.set_translation_visible(visible);
@@ -61,7 +48,6 @@ impl Player {
             view.set_track_info(title, subtitle);
             view.set_status(status);
         }
-        self.update_lyric_preview();
     }
 
     pub(super) fn begin_lyrics_loading(&self, title: &str, subtitle: &str) {
@@ -98,14 +84,12 @@ impl Player {
                 self.active_lyric.set(None);
                 self.lyrics_view.set_status("暂无歌词");
                 self.sheet_lyrics.set_status("暂无歌词");
-                self.update_lyric_preview();
             }
             Err(_) => {
                 self.lyrics.replace(None);
                 self.active_lyric.set(None);
                 self.lyrics_view.set_status("歌词加载失败");
                 self.sheet_lyrics.set_status("歌词加载失败");
-                self.update_lyric_preview();
             }
         }
         self.sync_mpris();
@@ -137,25 +121,5 @@ impl Player {
         let active = self.active_lyric.get();
         self.lyrics_view.set_active(active, force_scroll);
         self.sheet_lyrics.set_active(active, force_scroll);
-        self.update_lyric_preview();
-    }
-
-    fn update_lyric_preview(&self) {
-        let preview = self
-            .lyrics
-            .borrow()
-            .as_ref()
-            .and_then(|l| l.active_line_text(self.active_lyric.get()));
-        match preview {
-            Some(text) => {
-                self.lyric_preview_label.set_text(&text);
-                self.lyric_preview.set_tooltip_text(Some(&text));
-                self.lyric_preview.set_visible(true);
-            }
-            None => {
-                self.lyric_preview_label.set_text("");
-                self.lyric_preview.set_visible(false);
-            }
-        }
     }
 }
