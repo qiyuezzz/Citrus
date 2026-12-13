@@ -221,6 +221,27 @@ impl Ui {
             }
         ));
         self.window.add_controller(key_controller);
+        self.window.connect_default_width_notify(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_| {
+                ui.capture_window_size();
+            }
+        ));
+        self.window.connect_default_height_notify(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_| {
+                ui.capture_window_size();
+            }
+        ));
+        self.window.connect_maximized_notify(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_| {
+                ui.capture_window_size();
+            }
+        ));
         self.player.connect(self, app);
     }
 }

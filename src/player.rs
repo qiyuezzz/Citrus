@@ -158,6 +158,10 @@ impl Player {
         !self.loading.get() && self.loaded.get() && media.is_ended()
     }
 
+    pub fn is_playing_or_loading(&self) -> bool {
+        self.loading.get() || self.current_media().is_playing()
+    }
+
     pub fn append_queue_tracks(&self, expected_queue_id: u64, extra: &[Track]) {
         if self.queue_id.get() != expected_queue_id || extra.is_empty() {
             return;

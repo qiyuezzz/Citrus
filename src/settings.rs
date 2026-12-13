@@ -68,10 +68,47 @@ impl PlayMode {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+pub const DEFAULT_WINDOW_WIDTH: i32 = 1180;
+pub const DEFAULT_WINDOW_HEIGHT: i32 = 780;
+pub const MIN_WINDOW_WIDTH: i32 = 360;
+pub const MIN_WINDOW_HEIGHT: i32 = 480;
+const MAX_WINDOW_WIDTH: i32 = 7680;
+const MAX_WINDOW_HEIGHT: i32 = 4320;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowSize {
+    pub width: i32,
+    pub height: i32,
+    pub maximized: bool,
+}
+
+impl Default for WindowSize {
+    fn default() -> Self {
+        Self {
+            width: DEFAULT_WINDOW_WIDTH,
+            height: DEFAULT_WINDOW_HEIGHT,
+            maximized: false,
+        }
+    }
+}
+
+impl WindowSize {
+    pub fn clamped(width: i32, height: i32, maximized: bool) -> Self {
+        Self {
+            width: width.clamp(MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH),
+            height: height.clamp(MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT),
+            maximized,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub cover_gradient: bool,
     pub top_bar_lyrics: bool,
+    pub play_in_background: bool,
+    pub remember_window_size: bool,
+    pub window_size: WindowSize,
     pub play_mode: PlayMode,
 }
 
@@ -80,6 +117,9 @@ impl Default for Settings {
         Self {
             cover_gradient: true,
             top_bar_lyrics: true,
+            play_in_background: false,
+            remember_window_size: true,
+            window_size: WindowSize::default(),
             play_mode: PlayMode::Sequential,
         }
     }
@@ -94,6 +134,53 @@ impl Settings {
         Some(base.join("echoplayer").join("settings.json"))
     }
 
+    pub fn initial_window_size(&self) -> WindowSize {
+        if self.remember_window_size {
+            self.window_size
+        } else {
+            WindowSize::default()
+        }
+    }
+
+    pub fn from_json(raw: &str) -> Self {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+            return Self::default();
+        };
+        let window_width = value["window_width"]
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(DEFAULT_WINDOW_WIDTH);
+        let window_height = value["window_height"]
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(DEFAULT_WINDOW_HEIGHT);
+        let window_maximized = value["window_maximized"].as_bool().unwrap_or(false);
+        Self {
+            cover_gradient: value["cover_gradient"].as_bool().unwrap_or(true),
+            top_bar_lyrics: value["top_bar_lyrics"].as_bool().unwrap_or(true),
+            play_in_background: value["play_in_background"].as_bool().unwrap_or(false),
+            remember_window_size: value["remember_window_size"].as_bool().unwrap_or(true),
+            window_size: WindowSize::clamped(window_width, window_height, window_maximized),
+            play_mode: value["play_mode"]
+                .as_str()
+                .map(PlayMode::parse)
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn to_json_value(&self) -> serde_json::Value {
+        json!({
+            "cover_gradient": self.cover_gradient,
+            "top_bar_lyrics": self.top_bar_lyrics,
+            "play_in_background": self.play_in_background,
+            "remember_window_size": self.remember_window_size,
+            "window_width": self.window_size.width,
+            "window_height": self.window_size.height,
+            "window_maximized": self.window_size.maximized,
+            "play_mode": self.play_mode.as_str(),
+        })
+    }
+
     pub fn load() -> Self {
         let Some(path) = Self::path() else {
             return Self::default();
@@ -101,17 +188,7 @@ impl Settings {
         let Ok(raw) = fs::read_to_string(path) else {
             return Self::default();
         };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            return Self::default();
-        };
-        Self {
-            cover_gradient: value["cover_gradient"].as_bool().unwrap_or(true),
-            top_bar_lyrics: value["top_bar_lyrics"].as_bool().unwrap_or(true),
-            play_mode: value["play_mode"]
-                .as_str()
-                .map(PlayMode::parse)
-                .unwrap_or_default(),
-        }
+        Self::from_json(&raw)
     }
 
     pub fn save(&self) {
@@ -121,11 +198,7 @@ impl Settings {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let body = json!({
-            "cover_gradient": self.cover_gradient,
-            "top_bar_lyrics": self.top_bar_lyrics,
-            "play_mode": self.play_mode.as_str(),
-        });
+        let body = self.to_json_value();
         if let Ok(serialized) = serde_json::to_string_pretty(&body) {
             let _ = fs::write(path, serialized);
         }
@@ -157,11 +230,37 @@ pub fn show(ui: &Rc<Ui>) {
     });
 
     group.add(&gradient_row);
+
+    let remember_size_row = adw::SwitchRow::builder()
+        .title("记住窗口大小")
+        .subtitle("下次启动时恢复上次关闭时的窗口尺寸和最大化状态")
+        .active(ui.remember_window_size())
+        .build();
+    let weak_ui_size = Rc::downgrade(ui);
+    remember_size_row.connect_active_notify(move |row| {
+        if let Some(ui) = weak_ui_size.upgrade() {
+            ui.set_remember_window_size(row.is_active());
+        }
+    });
+    group.add(&remember_size_row);
     page.add(&group);
 
-    let lyrics_group = adw::PreferencesGroup::builder()
-        .title("歌词与系统集成")
+    let integration_group = adw::PreferencesGroup::builder()
+        .title("播放与系统集成")
         .build();
+    let background_row = adw::SwitchRow::builder()
+        .title("关闭窗口后继续播放")
+        .subtitle("正在播放时关闭主窗口将隐藏到后台继续播放，可通过应用图标或系统媒体控制重新打开；按 Ctrl+Q 或菜单中的「退出」可彻底退出")
+        .active(ui.play_in_background())
+        .build();
+    let weak_ui_background = Rc::downgrade(ui);
+    background_row.connect_active_notify(move |row| {
+        if let Some(ui) = weak_ui_background.upgrade() {
+            ui.set_play_in_background(row.is_active());
+        }
+    });
+    integration_group.add(&background_row);
+
     let top_bar_row = adw::SwitchRow::builder()
         .title("顶部栏同步显示歌词")
         .subtitle("播放时通过 MPRIS 同步当前句歌词，在 GNOME 顶部栏及媒体控制扩展中显示")
@@ -173,8 +272,8 @@ pub fn show(ui: &Rc<Ui>) {
             ui.set_top_bar_lyrics(row.is_active());
         }
     });
-    lyrics_group.add(&top_bar_row);
-    page.add(&lyrics_group);
+    integration_group.add(&top_bar_row);
+    page.add(&integration_group);
 
     dialog.add(&page);
     dialog.present(Some(&ui.window));
@@ -198,5 +297,51 @@ mod tests {
         assert_eq!(PlayMode::Sequential.mpris_loop_status(), "None");
         assert!(PlayMode::Shuffle.is_shuffle());
         assert!(!PlayMode::Sequential.is_shuffle());
+    }
+
+    #[test]
+    fn settings_default_and_json_roundtrip() {
+        let defaults = Settings::default();
+        assert!(!defaults.play_in_background);
+        assert!(defaults.remember_window_size);
+        assert_eq!(defaults.window_size, WindowSize::default());
+        assert_eq!(defaults.initial_window_size(), WindowSize::default());
+
+        let legacy = Settings::from_json(r#"{"cover_gradient":false,"play_mode":"shuffle"}"#);
+        assert!(!legacy.cover_gradient);
+        assert!(legacy.top_bar_lyrics);
+        assert!(!legacy.play_in_background);
+        assert!(legacy.remember_window_size);
+        assert_eq!(legacy.window_size, WindowSize::default());
+        assert_eq!(legacy.play_mode, PlayMode::Shuffle);
+
+        for flag in [false, true] {
+            let window_size = WindowSize::clamped(1440, 900, flag);
+            let original = Settings {
+                cover_gradient: false,
+                top_bar_lyrics: false,
+                play_in_background: flag,
+                remember_window_size: flag,
+                window_size,
+                play_mode: PlayMode::RepeatOne,
+            };
+            let serialized = original.to_json_value().to_string();
+            assert_eq!(Settings::from_json(&serialized), original);
+            assert_eq!(
+                original.initial_window_size(),
+                if flag {
+                    window_size
+                } else {
+                    WindowSize::default()
+                }
+            );
+        }
+
+        let clamped = WindowSize::clamped(100, 99_999, true);
+        assert_eq!(clamped.width, MIN_WINDOW_WIDTH);
+        assert_eq!(clamped.height, MAX_WINDOW_HEIGHT);
+        assert!(clamped.maximized);
+
+        assert_eq!(Settings::from_json("not json"), defaults);
     }
 }

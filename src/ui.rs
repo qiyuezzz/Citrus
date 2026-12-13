@@ -24,7 +24,7 @@ use crate::{
     api::{Api, Error, Result},
     catalog::{self, Content, Page, Track},
     player::Player,
-    settings::{PlayMode, Settings},
+    settings::{PlayMode, Settings, WindowSize},
     theme::CoverTheme,
 };
 
@@ -64,6 +64,9 @@ pub struct Ui {
     pub runtime: tokio::runtime::Handle,
     pub player: Player,
     pub theme: Rc<CoverTheme>,
+    play_in_background: Cell<bool>,
+    remember_window_size: Cell<bool>,
+    window_size: Cell<WindowSize>,
     pub account: RefCell<Option<Account>>,
     account_epoch: Cell<u64>,
     restoring_account: Cell<bool>,
@@ -156,6 +159,9 @@ impl Ui {
         Settings {
             cover_gradient: self.theme.is_enabled(),
             top_bar_lyrics: self.player.top_bar_lyrics(),
+            play_in_background: self.play_in_background.get(),
+            remember_window_size: self.remember_window_size.get(),
+            window_size: self.window_size.get(),
             play_mode: self.player.play_mode(),
         }
         .save();
@@ -173,6 +179,57 @@ impl Ui {
     pub fn set_top_bar_lyrics(&self, enabled: bool) {
         self.player.set_top_bar_lyrics(enabled);
         self.save_settings();
+    }
+
+    pub fn play_in_background(&self) -> bool {
+        self.play_in_background.get()
+    }
+
+    pub fn set_play_in_background(&self, enabled: bool) {
+        self.play_in_background.set(enabled);
+        self.save_settings();
+    }
+
+    pub fn remember_window_size(&self) -> bool {
+        self.remember_window_size.get()
+    }
+
+    pub fn set_remember_window_size(&self, enabled: bool) {
+        self.remember_window_size.set(enabled);
+        if enabled {
+            self.capture_window_size();
+        }
+        self.save_settings();
+    }
+
+    pub fn capture_window_size(&self) {
+        if !self.window.is_visible() {
+            return;
+        }
+        let maximized = self.window.is_maximized();
+        let mut size = self.window_size.get();
+        size.maximized = maximized;
+        if !maximized && !self.window.is_fullscreen() {
+            let (width, height) = self.window.default_size();
+            if width > 0 && height > 0 {
+                size = WindowSize::clamped(width, height, false);
+            }
+        }
+        self.window_size.set(size);
+    }
+
+    pub fn save_window_size(&self) {
+        self.capture_window_size();
+        if self.remember_window_size.get() {
+            self.save_settings();
+        }
+    }
+
+    pub fn should_hide_on_close(&self) -> bool {
+        should_hide_on_close(
+            self.play_in_background.get(),
+            self.player.is_playing_or_loading(),
+        )
     }
 
     pub fn set_play_mode(&self, mode: PlayMode) {
@@ -243,9 +300,21 @@ pub(super) fn remaining_auto_pages(loaded_pages: usize) -> usize {
     MAX_AUTO_PAGES.saturating_sub(loaded_pages)
 }
 
+fn should_hide_on_close(play_in_background: bool, active_playback: bool) -> bool {
+    play_in_background && active_playback
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MAX_AUTO_PAGES, remaining_auto_pages};
+    use super::{MAX_AUTO_PAGES, remaining_auto_pages, should_hide_on_close};
+
+    #[test]
+    fn hides_on_close_only_when_enabled_and_actively_playing() {
+        assert!(!should_hide_on_close(false, false));
+        assert!(!should_hide_on_close(false, true));
+        assert!(!should_hide_on_close(true, false));
+        assert!(should_hide_on_close(true, true));
+    }
 
     #[test]
     fn remaining_auto_pages_saturates_at_limit() {

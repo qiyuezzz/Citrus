@@ -4,7 +4,7 @@ use super::{Ui, column, icon_button, label, primary_menu};
 use crate::api::Api;
 use crate::catalog::Page;
 use crate::player::Player;
-use crate::settings::Settings;
+use crate::settings::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Settings};
 use crate::theme::CoverTheme;
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
@@ -14,14 +14,19 @@ use std::rc::Rc;
 
 impl Ui {
     pub fn new(app: &adw::Application, api: Api, runtime: tokio::runtime::Handle) -> Rc<Self> {
+        let settings = Settings::load();
+        let initial_size = settings.initial_window_size();
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("EchoPlayer")
-            .default_width(1180)
-            .default_height(780)
-            .width_request(360)
-            .height_request(480)
+            .default_width(initial_size.width)
+            .default_height(initial_size.height)
+            .width_request(MIN_WINDOW_WIDTH)
+            .height_request(MIN_WINDOW_HEIGHT)
             .build();
+        if initial_size.maximized {
+            window.maximize();
+        }
 
         let window_title = adw::WindowTitle::new(Page::Liked.title(), "");
         let content_header = adw::HeaderBar::builder()
@@ -83,6 +88,7 @@ impl Ui {
         let app_actions = gio::Menu::new();
         app_actions.append(Some("偏好设置"), Some("win.preferences"));
         app_actions.append(Some("关于 EchoPlayer"), Some("win.about"));
+        app_actions.append(Some("退出"), Some("app.quit"));
         account_menu.append_section(None, &app_actions);
 
         let sidebar_header = adw::HeaderBar::builder()
@@ -142,7 +148,6 @@ impl Ui {
         shell.add_css_class("echo-shell");
         shell.set_bottom_bar_style(adw::ToolbarStyle::Flat);
 
-        let settings = Settings::load();
         let player = Player::new(settings.top_bar_lyrics, settings.play_mode);
         let theme = CoverTheme::new(
             shell.clone(),
@@ -335,6 +340,9 @@ impl Ui {
             runtime,
             player,
             theme,
+            play_in_background: Cell::new(settings.play_in_background),
+            remember_window_size: Cell::new(settings.remember_window_size),
+            window_size: Cell::new(settings.window_size),
             account: RefCell::new(None),
             account_epoch: Cell::new(0),
             restoring_account: Cell::new(false),

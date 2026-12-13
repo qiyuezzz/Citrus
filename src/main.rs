@@ -63,6 +63,13 @@ fn main() -> glib::ExitCode {
 
     // 重复激活时复用同一窗口。关闭回调只持有弱引用，避免窗口和 Ui 相互保活。
     let active = Rc::new(RefCell::new(None::<Rc<ui::Ui>>));
+    let active_shutdown = active.clone();
+    app.connect_shutdown(move |_| {
+        if let Some(ui) = active_shutdown.borrow_mut().take() {
+            ui.save_window_size();
+            ui.player.shutdown();
+        }
+    });
     app.connect_activate(move |app| {
         if let Some(ui) = active.borrow().as_ref() {
             ui.window.present();
@@ -73,6 +80,11 @@ fn main() -> glib::ExitCode {
         let ui_weak = Rc::downgrade(&ui);
         ui.window.connect_close_request(move |_| {
             if let Some(ui) = ui_weak.upgrade() {
+                ui.save_window_size();
+                if ui.should_hide_on_close() {
+                    ui.window.set_visible(false);
+                    return glib::Propagation::Stop;
+                }
                 ui.player.shutdown();
             }
             if let Some(owner) = owner.upgrade() {
