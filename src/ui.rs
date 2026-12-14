@@ -257,10 +257,7 @@ impl Ui {
     }
 
     pub fn should_hide_on_close(&self) -> bool {
-        should_hide_on_close(
-            self.play_in_background.get(),
-            self.player.is_playing_or_loading(),
-        )
+        should_hide_on_close(self.play_in_background.get())
     }
 
     pub fn set_play_mode(&self, mode: PlayMode) {
@@ -331,8 +328,8 @@ pub(super) fn remaining_auto_pages(loaded_pages: usize) -> usize {
     MAX_AUTO_PAGES.saturating_sub(loaded_pages)
 }
 
-fn should_hide_on_close(play_in_background: bool, active_playback: bool) -> bool {
-    play_in_background && active_playback
+fn should_hide_on_close(play_in_background: bool) -> bool {
+    play_in_background
 }
 
 #[cfg(test)]
@@ -340,11 +337,9 @@ mod tests {
     use super::{MAX_AUTO_PAGES, remaining_auto_pages, should_hide_on_close};
 
     #[test]
-    fn hides_on_close_only_when_enabled_and_actively_playing() {
-        assert!(!should_hide_on_close(false, false));
-        assert!(!should_hide_on_close(false, true));
-        assert!(!should_hide_on_close(true, false));
-        assert!(should_hide_on_close(true, true));
+    fn hides_on_close_whenever_background_mode_is_enabled() {
+        assert!(!should_hide_on_close(false));
+        assert!(should_hide_on_close(true));
     }
 
     #[test]

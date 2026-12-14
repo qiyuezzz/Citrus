@@ -254,7 +254,7 @@ pub fn show(ui: &Rc<Ui>) {
         .build();
     let background_row = adw::SwitchRow::builder()
         .title("关闭窗口后继续播放")
-        .subtitle("正在播放时关闭主窗口将隐藏到后台继续播放，可通过应用图标或系统媒体控制重新打开；按 Ctrl+Q 或菜单中的「退出」可彻底退出")
+        .subtitle("关闭主窗口时隐藏到后台保持运行，可通过应用图标或系统媒体控制重新打开；按 Ctrl+Q 或菜单中的「退出」可彻底退出")
         .active(ui.play_in_background())
         .build();
     let weak_ui_background = Rc::downgrade(ui);
