@@ -26,6 +26,7 @@ pub(super) struct LyricsView {
     list: gtk::ListBox,
     rows: RefCell<Vec<(gtk::ListBoxRow, gtk::Label, Option<gtk::Label>)>>,
     active_index: Cell<Option<usize>>,
+    scroll_animation: RefCell<Option<adw::TimedAnimation>>,
     programmatic_scroll: Cell<bool>,
     manual_scroll_until: Cell<Option<Instant>>,
     syncing_trans_toggle: Cell<bool>,
@@ -140,6 +141,7 @@ impl LyricsView {
             list,
             rows: RefCell::new(Vec::new()),
             active_index: Cell::new(None),
+            scroll_animation: RefCell::new(None),
             programmatic_scroll: Cell::new(false),
             manual_scroll_until: Cell::new(None),
             syncing_trans_toggle: Cell::new(false),
@@ -152,6 +154,7 @@ impl LyricsView {
             if let Some(view) = weak.upgrade()
                 && !view.programmatic_scroll.get()
             {
+                view.cancel_scroll();
                 view.manual_scroll_until
                     .set(Some(Instant::now() + Duration::from_secs(3)));
             }
@@ -200,6 +203,7 @@ impl LyricsView {
     }
 
     pub(super) fn set_status(&self, message: &str) {
+        self.cancel_scroll();
         clear_list(&self.list);
         self.rows.borrow_mut().clear();
         self.active_index.set(None);
@@ -221,6 +225,7 @@ impl LyricsView {
     }
 
     pub(super) fn set_lyrics(&self, lyrics: &TrackLyrics, show_translation: bool) {
+        self.cancel_scroll();
         clear_list(&self.list);
         self.active_index.set(None);
         self.manual_scroll_until.set(None);
@@ -275,12 +280,50 @@ impl LyricsView {
         *self.rows.borrow_mut() = rows;
         self.stack.set_visible_child_name("list");
 
+        self.set_scroll_position(0.0);
+    }
+
+    fn set_scroll_position(&self, value: f64) {
         self.programmatic_scroll.set(true);
-        self.scroll.vadjustment().set_value(0.0);
+        self.scroll.vadjustment().set_value(value);
         self.programmatic_scroll.set(false);
     }
 
-    pub(super) fn set_active(&self, index: Option<usize>, force_scroll: bool) {
+    fn cancel_scroll(&self) {
+        if let Some(animation) = self.scroll_animation.take() {
+            animation.pause();
+        }
+    }
+
+    fn follow_line(self: &Rc<Self>, target: f64, force: bool) {
+        let adj = self.scroll.vadjustment();
+        let start = adj.value();
+        // 初次定位和跨屏跳转直接居中，避免快速扫过大量歌词。
+        if force || (target - start).abs() >= adj.page_size() || (target - start).abs() < 1.0 {
+            self.set_scroll_position(target);
+            return;
+        }
+
+        let weak = Rc::downgrade(self);
+        let callback = adw::CallbackAnimationTarget::new(move |value| {
+            if let Some(view) = weak.upgrade() {
+                view.set_scroll_position(value);
+            }
+        });
+        let animation = adw::TimedAnimation::new(&self.scroll, start, target, 280, callback);
+        animation.set_easing(adw::Easing::EaseOutCubic);
+        let weak = Rc::downgrade(self);
+        animation.connect_done(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.scroll_animation.take();
+            }
+        });
+        self.scroll_animation.replace(Some(animation.clone()));
+        animation.play();
+    }
+
+    pub(super) fn set_active(self: &Rc<Self>, index: Option<usize>, force_scroll: bool) {
+        self.cancel_scroll();
         if force_scroll {
             self.manual_scroll_until.set(None);
         }
@@ -308,9 +351,7 @@ impl LyricsView {
                 if page > 0.0 && upper > page {
                     let center_y = f64::from(bounds.y()) + f64::from(bounds.height()) * 0.5;
                     let target = (center_y - page * 0.5).clamp(0.0, upper - page);
-                    self.programmatic_scroll.set(true);
-                    adj.set_value(target);
-                    self.programmatic_scroll.set(false);
+                    self.follow_line(target, force_scroll);
                 }
             }
         }
@@ -383,4 +424,63 @@ mod fade_bin {
             obj
         }
     }
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn lyric_follow_can_be_interrupted() {
+    adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(true);
+    let view = LyricsView::new(false, 32, false);
+    let window = gtk::Window::builder()
+        .default_width(320)
+        .default_height(300)
+        .child(&view.root)
+        .build();
+    view.set_lyrics(
+        &TrackLyrics {
+            lines: (0..60)
+                .map(|i| crate::lyrics::LyricEntry {
+                    start_ms: Some(i * 1000),
+                    text: format!("Line {i}"),
+                    translation: None,
+                })
+                .collect(),
+            ..Default::default()
+        },
+        false,
+    );
+    window.present();
+    let settle = |ms| {
+        gtk::glib::MainContext::default()
+            .block_on(gtk::glib::timeout_future(Duration::from_millis(ms)))
+    };
+    settle(230);
+    let adj = view.scroll.vadjustment();
+    view.set_active(Some(20), true);
+    settle(80);
+    let start = adj.value();
+    assert!(start > 0.0);
+    view.set_active(Some(22), false);
+    settle(100);
+    let middle = adj.value();
+    settle(300);
+    assert!(start < middle && middle < adj.value());
+    assert!(view.scroll_animation.borrow().is_none());
+    assert!(view.manual_scroll_until.get().is_none());
+    view.set_active(Some(23), false);
+    assert!(view.scroll_animation.borrow().is_some());
+    adj.set_value(15.0);
+    assert!(view.scroll_animation.borrow().is_none());
+    view.set_active(Some(24), false);
+    settle(320);
+    assert_eq!(adj.value(), 15.0);
+    view.set_active(Some(24), true);
+    assert!(adj.value() > 15.0);
+    view.set_active(Some(25), false);
+    view.set_status("Loading");
+    assert!(view.scroll_animation.borrow().is_none());
+    window.destroy();
 }

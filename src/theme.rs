@@ -6,11 +6,10 @@ use blur::BlurredCover;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
 };
 
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::gdk;
 
 pub struct CoverTheme {
     pub backdrop: gtk::Overlay,
@@ -28,7 +27,7 @@ pub struct CoverTheme {
     enabled: Cell<bool>,
     drawer_mode: Cell<bool>,
     cover: RefCell<Option<BlurredCover>>,
-    anim_id: Cell<u64>,
+    crossfade: RefCell<Option<adw::TimedAnimation>>,
 }
 
 impl CoverTheme {
@@ -98,7 +97,7 @@ impl CoverTheme {
             enabled: Cell::new(enabled),
             drawer_mode: Cell::new(false),
             cover: RefCell::new(None),
-            anim_id: Cell::new(0),
+            crossfade: RefCell::new(None),
         });
 
         let style_manager = adw::StyleManager::default();
@@ -108,7 +107,7 @@ impl CoverTheme {
                 && theme.enabled.get()
                 && let Some(cover) = theme.cover.borrow().as_ref()
             {
-                theme.anim_id.set(theme.anim_id.get() + 1);
+                theme.cancel_crossfade();
                 let dark = manager.is_dark();
                 let tex = cover.to_texture(dark);
                 let drawer_tex = cover.to_drawer_texture(dark);
@@ -164,6 +163,12 @@ impl CoverTheme {
         }
     }
 
+    fn cancel_crossfade(&self) {
+        if let Some(animation) = self.crossfade.take() {
+            animation.pause();
+        }
+    }
+
     fn finish_front_layers(&self) {
         for layer in [&self.bg_front, &self.drawer_front, &self.sheet_front] {
             layer.set_visible(false);
@@ -173,7 +178,7 @@ impl CoverTheme {
     }
 
     fn clear_visuals(&self) {
-        self.anim_id.set(self.anim_id.get() + 1);
+        self.cancel_crossfade();
         self.shell.remove_css_class("cover-gradient");
         self.sheet.remove_css_class("cover-gradient");
         self.apply_dialog_css(None, false);
@@ -187,7 +192,7 @@ impl CoverTheme {
     }
 
     fn crossfade_to(self: &Rc<Self>, cover: &BlurredCover) {
-        const STEPS: u32 = 18;
+        self.cancel_crossfade();
         let dark = adw::StyleManager::default().is_dark();
         self.apply_dialog_css(Some(cover), dark);
         let next_tex = cover.to_texture(dark);
@@ -226,33 +231,70 @@ impl CoverTheme {
         self.shell.add_css_class("cover-gradient");
         self.sheet.add_css_class("cover-gradient");
 
-        let id = self.anim_id.get() + 1;
-        self.anim_id.set(id);
-
-        let mut step = 0_u32;
+        // 两个页面共用窗口的帧时钟，切换到歌词页时继续过渡。
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(Duration::from_millis(25), move || {
-            let Some(theme) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if theme.anim_id.get() != id || !theme.enabled.get() {
-                return glib::ControlFlow::Break;
+        let target = adw::CallbackAnimationTarget::new(move |opacity| {
+            if let Some(theme) = weak.upgrade() {
+                for layer in [&theme.bg_front, &theme.drawer_front, &theme.sheet_front] {
+                    layer.set_opacity(opacity);
+                }
             }
-            step += 1;
-            let raw_t = (step as f64 / STEPS as f64).min(1.0);
-            let eased = 1.0 - (1.0 - raw_t).powi(3);
-            theme.bg_front.set_opacity(eased);
-            theme.drawer_front.set_opacity(eased);
-            theme.sheet_front.set_opacity(eased);
-            if step >= STEPS {
+        });
+        let clock_widget = self
+            .shell
+            .root()
+            .and_downcast::<gtk::Window>()
+            .map(|window| window.upcast::<gtk::Widget>())
+            .unwrap_or_else(|| self.shell.clone().upcast());
+        let animation = adw::TimedAnimation::new(&clock_widget, 0.0, 1.0, 450, target);
+        animation.set_easing(adw::Easing::EaseOutCubic);
+        let weak = Rc::downgrade(self);
+        animation.connect_done(move |_| {
+            if let Some(theme) = weak.upgrade() {
+                theme.crossfade.take();
                 theme.bg_back.set_paintable(Some(&next_tex));
                 theme.drawer_back.set_paintable(Some(&drawer_tex));
                 theme.sheet_back.set_paintable(Some(&next_tex));
                 theme.finish_front_layers();
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
             }
         });
+        self.crossfade.replace(Some(animation.clone()));
+        animation.play();
     }
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn cover_transition_handles_replacement_and_disable() {
+    use gtk::glib;
+    use std::time::Duration;
+    adw::init().unwrap();
+    let settings = gtk::Settings::default().unwrap();
+    settings.set_gtk_enable_animations(true);
+    let theme = CoverTheme::new(adw::ToolbarView::new(), adw::ToolbarView::new(), true);
+    let window = gtk::Window::builder().child(&theme.shell).build();
+    window.present();
+    let settle =
+        |ms| glib::MainContext::default().block_on(glib::timeout_future(Duration::from_millis(ms)));
+    settle(150);
+    let texture = gdk::MemoryTexture::new(
+        1,
+        1,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_static(&[255, 0, 0, 255]),
+        4,
+    );
+    theme.set_texture(Some(texture.upcast_ref()));
+    settle(120);
+    assert!(theme.bg_front.opacity() > 0.0 && theme.bg_front.opacity() < 1.0);
+    theme.set_texture(Some(texture.upcast_ref()));
+    theme.set_enabled(false);
+    settle(550);
+    assert!(theme.bg_back.paintable().is_none());
+    assert!(theme.crossfade.borrow().is_none());
+    settings.set_gtk_enable_animations(false);
+    theme.set_enabled(true);
+    assert!(theme.bg_back.paintable().is_some());
+    assert!(theme.crossfade.borrow().is_none());
+    window.destroy();
 }
