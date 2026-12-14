@@ -46,6 +46,9 @@ impl Ui {
         content_header.pack_start(&back);
 
         let refresh = icon_button("view-refresh-symbolic", "刷新");
+        let header_actions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        header_actions.set_valign(gtk::Align::Center);
+        header_actions.set_visible(false);
         let search_toggle = gtk::ToggleButton::builder()
             .icon_name("system-search-symbolic")
             .tooltip_text("搜索")
@@ -53,6 +56,7 @@ impl Ui {
         search_toggle.update_property(&[gtk::accessible::Property::Label("搜索")]);
         content_header.pack_end(&search_toggle);
         content_header.pack_end(&refresh);
+        content_header.pack_end(&header_actions);
 
         let search = gtk::SearchEntry::builder()
             .placeholder_text("搜索歌曲、歌手或歌单")
@@ -111,9 +115,9 @@ impl Ui {
         let sidebar_items = [
             (Page::Discover, "view-grid-symbolic"),
             (Page::Charts, "view-list-ordered-symbolic"),
-            (Page::Library, "folder-music-symbolic"),
             (Page::Liked, "starred-symbolic"),
             (Page::Daily, "x-office-calendar-symbolic"),
+            (Page::Guess, "audio-headphones-symbolic"),
             (Page::PersonalFm, "network-wireless-symbolic"),
         ];
         let mut sidebar_pages = Vec::with_capacity(sidebar_items.len());
@@ -160,10 +164,59 @@ impl Ui {
             settings.cover_gradient,
         );
 
+        let owned_playlists_header = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        owned_playlists_header.add_css_class("sidebar-playlist-header");
+        let owned_title = label("自建歌单", "caption-heading");
+        owned_title.add_css_class("dim-label");
+        owned_title.set_hexpand(true);
+        owned_title.set_valign(gtk::Align::Center);
+        let sidebar_create_playlist = icon_button("list-add-symbolic", "新建歌单");
+        sidebar_create_playlist.add_css_class("flat");
+        sidebar_create_playlist.add_css_class("circular");
+        sidebar_create_playlist.add_css_class("sidebar-add-button");
+        sidebar_create_playlist.set_valign(gtk::Align::Center);
+        owned_playlists_header.append(&owned_title);
+        owned_playlists_header.append(&sidebar_create_playlist);
+
+        let owned_playlists_empty = label("暂无自建歌单", "caption");
+        owned_playlists_empty.add_css_class("dim-label");
+        owned_playlists_empty.add_css_class("sidebar-empty-hint");
+        owned_playlists_empty.set_visible(false);
+
+        let owned_playlists_list = gtk::ListBox::new();
+        owned_playlists_list.add_css_class("navigation-sidebar");
+        owned_playlists_list.set_selection_mode(gtk::SelectionMode::Single);
+        owned_playlists_list.set_activate_on_single_click(true);
+
+        let owned_playlists_section = column(0);
+        owned_playlists_section.set_visible(false);
+        owned_playlists_section.append(&owned_playlists_header);
+        owned_playlists_section.append(&owned_playlists_empty);
+        owned_playlists_section.append(&owned_playlists_list);
+
+        let collected_title = label("收藏歌单", "sidebar-section-title");
+        collected_title.add_css_class("caption-heading");
+        collected_title.add_css_class("dim-label");
+
+        let collected_playlists_list = gtk::ListBox::new();
+        collected_playlists_list.add_css_class("navigation-sidebar");
+        collected_playlists_list.set_selection_mode(gtk::SelectionMode::Single);
+        collected_playlists_list.set_activate_on_single_click(true);
+
+        let collected_playlists_section = column(0);
+        collected_playlists_section.set_visible(false);
+        collected_playlists_section.append(&collected_title);
+        collected_playlists_section.append(&collected_playlists_list);
+
+        let sidebar_content = column(0);
+        sidebar_content.append(&sidebar_list);
+        sidebar_content.append(&owned_playlists_section);
+        sidebar_content.append(&collected_playlists_section);
+
         let rail_scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
-            .child(&sidebar_list)
+            .child(&sidebar_content)
             .build();
         let sidebar_frame = adw::ToolbarView::new();
         sidebar_frame.add_css_class("echo-sidebar-frame");
@@ -368,6 +421,15 @@ impl Ui {
             banner,
             sidebar_list,
             sidebar_pages,
+            sidebar_create_playlist,
+            owned_playlists_section,
+            owned_playlists_empty,
+            owned_playlists_list,
+            owned_playlist_pages: RefCell::new(Vec::new()),
+            collected_playlists_section,
+            collected_playlists_list,
+            collected_playlist_pages: RefCell::new(Vec::new()),
+            sidebar_playlist_request: Cell::new(0),
             content_stack,
             status_page,
             page_spinner,
@@ -377,6 +439,7 @@ impl Ui {
             intro,
             back,
             refresh,
+            header_actions,
             tools,
             scroll,
             results,

@@ -24,6 +24,7 @@ pub struct CoverTheme {
     sheet_front: gtk::Picture,
     shell: adw::ToolbarView,
     sheet: adw::ToolbarView,
+    dialog_css: gtk::CssProvider,
     enabled: Cell<bool>,
     drawer_mode: Cell<bool>,
     cover: RefCell<Option<BlurredCover>>,
@@ -72,6 +73,15 @@ impl CoverTheme {
         sheet_backdrop.set_child(Some(&sheet_back));
         sheet_backdrop.add_overlay(&sheet_front);
 
+        let dialog_css = gtk::CssProvider::new();
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &dialog_css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+
         let theme = Rc::new(Self {
             backdrop,
             drawer_backdrop,
@@ -84,6 +94,7 @@ impl CoverTheme {
             sheet_front,
             shell,
             sheet,
+            dialog_css,
             enabled: Cell::new(enabled),
             drawer_mode: Cell::new(false),
             cover: RefCell::new(None),
@@ -104,6 +115,7 @@ impl CoverTheme {
                 theme.bg_back.set_paintable(Some(&tex));
                 theme.drawer_back.set_paintable(Some(&drawer_tex));
                 theme.sheet_back.set_paintable(Some(&tex));
+                theme.apply_dialog_css(Some(cover), dark);
                 theme.finish_front_layers();
             }
         });
@@ -144,6 +156,14 @@ impl CoverTheme {
         }
     }
 
+    fn apply_dialog_css(&self, cover: Option<&BlurredCover>, dark: bool) {
+        if let Some(cover) = cover {
+            self.dialog_css.load_from_data(&cover.dialog_css(dark));
+        } else {
+            self.dialog_css.load_from_data("");
+        }
+    }
+
     fn finish_front_layers(&self) {
         for layer in [&self.bg_front, &self.drawer_front, &self.sheet_front] {
             layer.set_visible(false);
@@ -156,6 +176,7 @@ impl CoverTheme {
         self.anim_id.set(self.anim_id.get() + 1);
         self.shell.remove_css_class("cover-gradient");
         self.sheet.remove_css_class("cover-gradient");
+        self.apply_dialog_css(None, false);
         self.backdrop.set_visible(false);
         self.drawer_backdrop.set_visible(false);
         self.sheet_backdrop.set_visible(false);
@@ -168,6 +189,7 @@ impl CoverTheme {
     fn crossfade_to(self: &Rc<Self>, cover: &BlurredCover) {
         const STEPS: u32 = 18;
         let dark = adw::StyleManager::default().is_dark();
+        self.apply_dialog_css(Some(cover), dark);
         let next_tex = cover.to_texture(dark);
         let drawer_tex = cover.to_drawer_texture(dark);
 

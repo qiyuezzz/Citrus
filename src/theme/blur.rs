@@ -137,45 +137,82 @@ impl BlurredCover {
 
     fn to_rgba_region(&self, dark: bool, cols: usize) -> Vec<u8> {
         let cols = cols.min(BLUR_SIZE);
+        let (cover_weight, base) = if dark {
+            (0.44, [0.13, 0.13, 0.15])
+        } else {
+            (0.36, [0.96, 0.96, 0.965])
+        };
         let mut bytes = Vec::with_capacity(BLUR_SIZE * cols * 4);
         for y in 0..BLUR_SIZE {
             for x in 0..cols {
-                let [r, g, b] = self.pixels[y * BLUR_SIZE + x];
-                let (h, s, l) = rgb_to_hsl(f64::from(r), f64::from(g), f64::from(b));
-                let [mr, mg, mb] = if dark {
-                    let s = if s > 0.04 {
-                        (s * 1.18).clamp(0.0, 0.90)
-                    } else {
-                        s
-                    };
-                    let l = l.min(0.45);
-                    let [cr, cg, cb] = hsl_to_rgb(h, s, l);
-                    [
-                        0.44 * cr + 0.56 * 0.13,
-                        0.44 * cg + 0.56 * 0.13,
-                        0.44 * cb + 0.56 * 0.15,
-                    ]
-                } else {
-                    let s = if s > 0.04 {
-                        (s * 1.15).clamp(0.0, 0.90)
-                    } else {
-                        s
-                    };
-                    let l = l.max(0.30);
-                    let [cr, cg, cb] = hsl_to_rgb(h, s, l);
-                    [
-                        0.36 * cr + 0.64 * 0.96,
-                        0.36 * cg + 0.64 * 0.96,
-                        0.36 * cb + 0.64 * 0.965,
-                    ]
-                };
-                bytes.push((mr * 255.0).round().clamp(0.0, 255.0) as u8);
-                bytes.push((mg * 255.0).round().clamp(0.0, 255.0) as u8);
-                bytes.push((mb * 255.0).round().clamp(0.0, 255.0) as u8);
+                let [r, g, b] =
+                    tone_map_rgb(self.pixels[y * BLUR_SIZE + x], dark, cover_weight, base);
+                bytes.push(r);
+                bytes.push(g);
+                bytes.push(b);
                 bytes.push(255);
             }
         }
         bytes
+    }
+
+    pub fn dialog_gradient_colors(&self, dark: bool) -> [[u8; 3]; 3] {
+        let (cover_weight, base) = if dark {
+            (0.36, [0.155, 0.155, 0.17])
+        } else {
+            (0.28, [0.975, 0.975, 0.98])
+        };
+        let sample = |x: usize, y: usize| {
+            let x = x.min(BLUR_SIZE - 1);
+            let y = y.min(BLUR_SIZE - 1);
+            tone_map_rgb(self.pixels[y * BLUR_SIZE + x], dark, cover_weight, base)
+        };
+        [sample(6, 6), sample(16, 16), sample(25, 25)]
+    }
+
+    pub fn dialog_css(&self, dark: bool) -> String {
+        let [c0, c1, c2] = self.dialog_gradient_colors(dark);
+        let topbar_alpha = if dark { "0.18" } else { "0.24" };
+        let card_alpha = if dark { "0.56" } else { "0.62" };
+        format!(
+            "dialog-host > dialog sheet,\n\
+             floating-sheet > sheet,\n\
+             bottom-sheet > sheet,\n\
+             window.dialog-window,\n\
+             window.dialog-window.alert,\n\
+             popover:not(.osd) > contents {{\n\
+               background-color: rgb({r1}, {g1}, {b1});\n\
+               background-image: linear-gradient(145deg, rgb({r0}, {g0}, {b0}) 0%, rgb({r1}, {g1}, {b1}) 52%, rgb({r2}, {g2}, {b2}) 100%);\n\
+             }}\n\
+             popover:not(.osd) > arrow {{\n\
+               background-color: rgb({r1}, {g1}, {b1});\n\
+             }}\n\
+             dialog-host > dialog sheet toolbarview > .top-bar.raised,\n\
+             dialog-host > dialog sheet toolbarview > .bottom-bar.raised,\n\
+             window.dialog-window toolbarview > .top-bar.raised,\n\
+             window.dialog-window toolbarview > .bottom-bar.raised {{\n\
+               background-color: alpha(@window_bg_color, {topbar_alpha});\n\
+               background-image: none;\n\
+             }}\n\
+             dialog-host > dialog sheet list.boxed-list,\n\
+             dialog-host > dialog sheet list.content,\n\
+             dialog-host > dialog sheet .card:not(.qr-card),\n\
+             window.dialog-window list.boxed-list,\n\
+             window.dialog-window list.content,\n\
+             window.dialog-window .card:not(.qr-card) {{\n\
+               background-color: alpha(@card_bg_color, {card_alpha});\n\
+               border: 1px solid alpha(currentColor, 0.06);\n\
+             }}\n",
+            r0 = c0[0],
+            g0 = c0[1],
+            b0 = c0[2],
+            r1 = c1[0],
+            g1 = c1[1],
+            b1 = c1[2],
+            r2 = c2[0],
+            g2 = c2[1],
+            b2 = c2[2],
+        )
     }
 
     pub fn to_texture(&self, dark: bool) -> gdk::MemoryTexture {
@@ -199,6 +236,37 @@ impl BlurredCover {
             DRAWER_COLS * 4,
         )
     }
+}
+
+fn tone_map_rgb(rgb: [f32; 3], dark: bool, cover_weight: f64, base: [f64; 3]) -> [u8; 3] {
+    let (h, s, l) = rgb_to_hsl(f64::from(rgb[0]), f64::from(rgb[1]), f64::from(rgb[2]));
+    let (s_boost, l_adj) = if dark {
+        let s = if s > 0.04 {
+            (s * 1.18).clamp(0.0, 0.90)
+        } else {
+            s
+        };
+        (s, l.min(0.45))
+    } else {
+        let s = if s > 0.04 {
+            (s * 1.15).clamp(0.0, 0.90)
+        } else {
+            s
+        };
+        (s, l.max(0.30))
+    };
+    let [cr, cg, cb] = hsl_to_rgb(h, s_boost, l_adj);
+    let base_weight = 1.0 - cover_weight;
+    let channel = |c: f64, bg: f64| {
+        ((cover_weight * c + base_weight * bg) * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [
+        channel(cr, base[0]),
+        channel(cg, base[1]),
+        channel(cb, base[2]),
+    ]
 }
 
 fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
@@ -308,6 +376,16 @@ mod tests {
         // 浅色模式保持明亮，深色模式压低亮度。
         assert!(light[0] > 140 && light[3] == 255);
         assert!(dark[0] < 130 && dark[3] == 255);
+
+        let dlg_light = blurred.dialog_gradient_colors(false);
+        let dlg_dark = blurred.dialog_gradient_colors(true);
+        assert!(dlg_light.iter().all(|c| c[0] > 170));
+        assert!(dlg_dark.iter().all(|c| c[0] < 130));
+        assert!(
+            blurred
+                .dialog_css(false)
+                .contains("linear-gradient(145deg,")
+        );
     }
 
     #[test]

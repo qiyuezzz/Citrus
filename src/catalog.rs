@@ -21,7 +21,6 @@ pub enum Page {
     Charts,
     Chart(String, String, String),
     Radios,
-    Library,
     Liked,
     Daily,
     PersonalFm,
@@ -72,7 +71,6 @@ impl Page {
             Self::Categories => "歌单分类",
             Self::Charts => "排行榜",
             Self::Radios => "电台",
-            Self::Library => "我的乐库",
             Self::Liked => "收藏列表",
             Self::Daily => "每日 30 首",
             Self::PersonalFm => "私人 FM",
@@ -84,8 +82,7 @@ impl Page {
     pub fn needs_account(&self) -> bool {
         matches!(
             self,
-            Self::Library
-                | Self::Liked
+            Self::Liked
                 | Self::Daily
                 | Self::PersonalFm
                 | Self::Guess
@@ -102,7 +99,6 @@ impl Page {
 
     pub fn intro(&self) -> &str {
         match self {
-            Self::Library => "QQ 音乐中的自建歌单与收藏歌单。",
             Self::Liked => "在 QQ 音乐点过红心的歌曲。",
             Self::Search { keyword, .. } => keyword,
             _ => "",
@@ -146,15 +142,6 @@ pub fn channel_links() -> Vec<Card> {
     ]
 }
 
-pub fn library_links() -> Vec<Card> {
-    vec![
-        Card::link(Page::Liked, "点过红心的歌曲", "starred-symbolic"),
-        Card::link(Page::Daily, "每日精选推荐", "x-office-calendar-symbolic"),
-        Card::link(Page::Guess, "按口味连续推荐", "audio-headphones-symbolic"),
-        Card::link(Page::PersonalFm, "随心漫游播放", "network-wireless-symbolic"),
-    ]
-}
-
 /// 按页面加载一批内容。首次加载传入 0，后续使用上次返回的 `Content::next`。
 pub async fn load(
     api: &Api,
@@ -180,7 +167,6 @@ pub async fn load(
         Page::Charts => discovery::charts(&client).await,
         Page::Chart(id, _, period) => discovery::chart(api, &client, cursor, id, period).await,
         Page::Radios => discovery::radios(&client).await,
-        Page::Library => library::playlists(&client, credential).await,
         Page::Liked => library::liked(api, &client, cursor, credential).await,
         Page::Daily => recommendations::daily(api, &client, credential).await,
         Page::Guess => recommendations::guess(api, &client, cursor, credential).await,

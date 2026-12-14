@@ -152,6 +152,10 @@ impl Api {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        self.playlist_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         save_credential(None).await;
     }
 }

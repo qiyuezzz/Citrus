@@ -75,6 +75,8 @@ pub struct Player {
     heart: gtk::Button,
     mini_heart: gtk::Button,
     sheet_heart: gtk::Button,
+    add_to_playlist: gtk::Button,
+    sheet_add_to_playlist: gtk::Button,
     mode_button: gtk::Button,
     sheet_mode: gtk::Button,
     volume_button: gtk::MenuButton,
@@ -216,7 +218,7 @@ impl Player {
         }
     }
 
-    fn track(&self) -> Option<Track> {
+    pub(crate) fn track(&self) -> Option<Track> {
         self.queue.borrow().get(self.index.get()).cloned()
     }
 }

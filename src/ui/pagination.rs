@@ -120,7 +120,7 @@ impl Ui {
                             .into_iter()
                             .enumerate()
                             .map(|(offset, track)| {
-                                let (row, number) = ui.track_row(start_idx + offset, &track);
+                                let (row, number) = ui.track_row(start_idx + offset, &track, &page);
                                 (track, row, number)
                             })
                             .collect();

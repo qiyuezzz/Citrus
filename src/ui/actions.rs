@@ -77,6 +77,9 @@ impl Ui {
             self,
             move |_, _| {
                 ui.reload();
+                if ui.credential().is_some() {
+                    ui.refresh_sidebar_playlists(true);
+                }
             }
         ));
         self.window.add_action(&refresh_action);
@@ -162,6 +165,9 @@ impl Ui {
             self,
             move |_| {
                 ui.reload();
+                if ui.credential().is_some() {
+                    ui.refresh_sidebar_playlists(true);
+                }
             }
         ));
         self.search.connect_activate(glib::clone!(
@@ -200,6 +206,43 @@ impl Ui {
                 }
             }
         ));
+        self.sidebar_create_playlist.connect_clicked(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_| {
+                ui.show_create_playlist_dialog(None);
+            }
+        ));
+        self.owned_playlists_list
+            .connect_row_activated(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                move |_, row| {
+                    if let Ok(index) = usize::try_from(row.index())
+                        && let Some(page) = ui.owned_playlist_pages.borrow().get(index).cloned()
+                    {
+                        ui.open(page, true);
+                        if ui.split.is_collapsed() {
+                            ui.split.set_show_sidebar(false);
+                        }
+                    }
+                }
+            ));
+        self.collected_playlists_list
+            .connect_row_activated(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                move |_, row| {
+                    if let Ok(index) = usize::try_from(row.index())
+                        && let Some(page) = ui.collected_playlist_pages.borrow().get(index).cloned()
+                    {
+                        ui.open(page, true);
+                        if ui.split.is_collapsed() {
+                            ui.split.set_show_sidebar(false);
+                        }
+                    }
+                }
+            ));
         self.scroll
             .vadjustment()
             .connect_value_changed(glib::clone!(

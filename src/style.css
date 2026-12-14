@@ -7,6 +7,20 @@
   margin: 6px 12px 4px;
 }
 
+.sidebar-playlist-header {
+  margin: 12px 6px 4px 12px;
+}
+
+.sidebar-add-button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+}
+
+.sidebar-empty-hint {
+  margin: 4px 12px 8px;
+}
+
 .content-canvas {
   padding: 8px 18px 24px;
 }
@@ -76,6 +90,47 @@ flowboxchild.track-list-row:hover .track-play-overlay {
   opacity: 1;
 }
 
+.track-row-action {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  opacity: 0.55;
+  transition: opacity 150ms ease;
+}
+
+flowboxchild.track-list-row:hover .track-row-action,
+.track-row-action:hover,
+.track-row-action:focus-visible,
+.track-row-action:checked {
+  opacity: 1;
+}
+
+.track-action-menu {
+  padding: 2px;
+}
+
+button.track-action-item {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+.playlist-picker-body {
+  padding: 12px 0 0;
+}
+
+.playlist-picker-header {
+  padding: 0 20px;
+}
+
+.playlist-picker-list-wrap {
+  padding: 4px 20px 20px;
+}
+
+.playlist-picker-state {
+  padding: 12px 20px 20px;
+}
+
 .echo-sidebar-frame {
   border-right: 1px solid alpha(currentColor, 0.07);
 }
@@ -86,7 +141,7 @@ flowboxchild.track-list-row:hover .track-play-overlay {
 }
 
 .now-playing-body {
-  padding: 6px 24px 24px;
+  padding: 6px 20px 22px;
 }
 
 .now-playing-cover {
@@ -118,20 +173,6 @@ flowboxchild.track-list-row:hover .track-play-overlay {
 
 .play-mini-button:hover {
   background-color: alpha(currentColor, 0.16);
-}
-
-button.ambient-pill {
-  background-color: alpha(currentColor, 0.09);
-}
-
-button.ambient-pill:hover {
-  background-color: alpha(currentColor, 0.15);
-}
-
-button.compact-play-all {
-  border-radius: 999px;
-  padding: 5px 14px;
-  min-height: 0;
 }
 
 .seek-scale {
@@ -208,6 +249,16 @@ button.mini-cover-button:focus-visible .mini-cover-overlay {
 }
 
 /* 启用封面背景时让内容层透明，使底层模糊纹理可见。 */
+dialog-host > dialog sheet,
+floating-sheet > sheet,
+bottom-sheet > sheet,
+window.dialog-window,
+window.dialog-window.alert,
+popover:not(.osd) > contents,
+popover:not(.osd) > arrow {
+  transition: background-color 350ms ease, background-image 350ms ease;
+}
+
 toolbarview.echo-shell.cover-gradient {
   background-color: transparent;
 }

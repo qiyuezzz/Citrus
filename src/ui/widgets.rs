@@ -36,6 +36,19 @@ pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     button
 }
 
+pub fn popover_action_button(icon: &str, text: &str, destructive: bool) -> gtk::Button {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.append(&gtk::Image::from_icon_name(icon));
+    row.append(&label(text, "body"));
+    let button = gtk::Button::builder().child(&row).build();
+    button.add_css_class("flat");
+    button.add_css_class("track-action-item");
+    if destructive {
+        button.add_css_class("destructive-action");
+    }
+    button
+}
+
 pub fn artwork_box(icon: &str, size: i32) -> (gtk::Overlay, gtk::Picture) {
     let cover = gtk::Overlay::new();
     cover.set_height_request(size);

@@ -8,7 +8,7 @@ use gtk::pango;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-const SIDE_COVER_SIZE: i32 = 172;
+const SIDE_COVER_SIZE: i32 = 164;
 
 fn build_timeline(adjustment: &gtk::Adjustment) -> (gtk::Box, gtk::Scale, gtk::Label, gtk::Label) {
     let seek = gtk::Scale::new(gtk::Orientation::Horizontal, Some(adjustment));
@@ -111,8 +111,10 @@ impl Player {
 
         let heart = icon_button("non-starred-symbolic", "登录后可操作红心");
         heart.add_css_class("flat");
+        let add_to_playlist = icon_button("list-add-symbolic", "登录后可添加到歌单");
+        add_to_playlist.add_css_class("flat");
 
-        let lyrics_view = LyricsView::new(true, 20, false);
+        let lyrics_view = LyricsView::new(true, 19, false);
 
         let side_header = adw::HeaderBar::builder()
             .show_start_title_buttons(false)
@@ -120,6 +122,7 @@ impl Player {
             .show_title(false)
             .build();
         side_header.pack_start(&heart);
+        side_header.pack_start(&add_to_playlist);
         side_header.pack_start(&lyrics_view.trans_toggle);
 
         let (cover, picture) = artwork_box("audio-x-generic-symbolic", SIDE_COVER_SIZE);
@@ -136,7 +139,7 @@ impl Player {
             .justify(gtk::Justification::Center)
             .single_line_mode(true)
             .width_chars(1)
-            .max_width_chars(16)
+            .max_width_chars(15)
             .ellipsize(pango::EllipsizeMode::End)
             .build();
         title.add_css_class("title-2");
@@ -178,9 +181,9 @@ impl Player {
         side_toolbar.set_content(Some(&body));
 
         let side_panel = adw::Clamp::builder()
-            .maximum_size(344)
-            .tightening_threshold(344)
-            .width_request(344)
+            .maximum_size(320)
+            .tightening_threshold(320)
+            .width_request(320)
             .hexpand(false)
             .child(&side_toolbar)
             .build();
@@ -323,8 +326,11 @@ impl Player {
         sheet_cover.add_css_class("lyrics-sheet-cover");
         let sheet_heart = flat_circular_button("non-starred-symbolic", "登录后可操作红心");
         sheet_heart.set_valign(gtk::Align::Center);
+        let sheet_add_to_playlist = flat_circular_button("list-add-symbolic", "登录后可添加到歌单");
+        sheet_add_to_playlist.set_valign(gtk::Align::Center);
         sheet_lyrics.header.prepend(&sheet_cover);
         sheet_lyrics.header.append(&sheet_heart);
+        sheet_lyrics.header.append(&sheet_add_to_playlist);
 
         let (sheet_timeline_box, sheet_seek, sheet_elapsed, sheet_total) =
             build_timeline(&seek_adjustment);
@@ -405,6 +411,8 @@ impl Player {
             heart,
             mini_heart,
             sheet_heart,
+            add_to_playlist,
+            sheet_add_to_playlist,
             mode_button,
             sheet_mode,
             volume_button,

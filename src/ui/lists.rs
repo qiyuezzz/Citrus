@@ -62,7 +62,7 @@ impl Ui {
             if already_present {
                 return;
             }
-            let (row, number) = self.track_row(0, track);
+            let (row, number) = self.track_row(0, track, &Page::Liked);
             let mut slot = self.track_list.borrow_mut();
             if let Some(view) = slot.as_mut() {
                 view.list.prepend(&row);
@@ -218,7 +218,12 @@ impl Ui {
         }
     }
 
-    pub(super) fn track_row(&self, index: usize, track: &Track) -> (gtk::FlowBoxChild, gtk::Label) {
+    pub(super) fn track_row(
+        self: &Rc<Self>,
+        index: usize,
+        track: &Track,
+        page: &Page,
+    ) -> (gtk::FlowBoxChild, gtk::Label) {
         let row = gtk::FlowBoxChild::new();
         row.add_css_class("track-list-row");
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -287,6 +292,62 @@ impl Ui {
         line.append(&cover);
         line.append(&words);
         line.append(&duration);
+        if self.credential().is_some()
+            && let Page::Playlist {
+                id,
+                dir_id: Some(dir_id),
+                ..
+            } = page
+        {
+            let tid = id.parse::<i64>().unwrap_or(0);
+            let menu_box = column(2);
+            menu_box.add_css_class("track-action-menu");
+
+            let popover = gtk::Popover::builder().child(&menu_box).build();
+
+            let add_btn = super::popover_action_button("list-add-symbolic", "添加到歌单", false);
+            let add_track = track.clone();
+            add_btn.connect_clicked(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                #[weak]
+                popover,
+                move |_| {
+                    popover.popdown();
+                    ui.show_add_to_playlist_dialog(add_track.clone());
+                }
+            ));
+
+            let remove_btn =
+                super::popover_action_button("user-trash-symbolic", "从歌单移除", true);
+            let remove_track = track.clone();
+            let target_dir_id = *dir_id;
+            remove_btn.connect_clicked(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                #[weak]
+                popover,
+                move |_| {
+                    popover.popdown();
+                    ui.remove_track_from_playlist(target_dir_id, tid, remove_track.clone());
+                }
+            ));
+
+            menu_box.append(&add_btn);
+            menu_box.append(&remove_btn);
+
+            let action = gtk::MenuButton::builder()
+                .icon_name("view-more-symbolic")
+                .tooltip_text("歌曲操作")
+                .popover(&popover)
+                .valign(gtk::Align::Center)
+                .build();
+            action.add_css_class("flat");
+            action.add_css_class("circular");
+            action.add_css_class("track-row-action");
+            action.update_property(&[gtk::accessible::Property::Label("歌曲操作")]);
+            line.append(&action);
+        }
         row.set_child(Some(&line));
         (row, number)
     }
@@ -294,25 +355,6 @@ impl Ui {
     pub(super) fn tracks(self: &Rc<Self>, tracks: Vec<Track>) {
         let tracks = Rc::new(RefCell::new(tracks));
         let page = self.location.borrow().0.clone();
-        if !page.is_continuous_feed() {
-            let play_content = adw::ButtonContent::builder()
-                .icon_name("media-playback-start-symbolic")
-                .label("播放全部")
-                .build();
-            let play = gtk::Button::builder().child(&play_content).build();
-            play.add_css_class("ambient-pill");
-            play.add_css_class("compact-play-all");
-            let queue = tracks.clone();
-            play.connect_clicked(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
-                move |_| {
-                    let snapshot = Rc::new(queue.borrow().clone());
-                    ui.play_track_list(snapshot, 0);
-                }
-            ));
-            self.tools.append(&play);
-        }
 
         let list = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -327,7 +369,7 @@ impl Ui {
         list.add_css_class("ambient-track-list");
         let mut track_rows = Vec::new();
         for (index, track) in tracks.borrow().iter().enumerate() {
-            let (row, number) = self.track_row(index, track);
+            let (row, number) = self.track_row(index, track, &page);
             list.append(&row);
             track_rows.push((track.mid.clone(), row, number));
         }

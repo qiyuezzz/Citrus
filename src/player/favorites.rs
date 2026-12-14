@@ -28,6 +28,17 @@ impl Player {
             btn.set_tooltip_text(Some(action));
             btn.update_property(&[gtk::accessible::Property::Label(action)]);
         }
+        let can_add_playlist = state != HeartState::LoggedOut;
+        let playlist_tip = if can_add_playlist {
+            "添加到歌单"
+        } else {
+            "登录后可添加到歌单"
+        };
+        for btn in [&self.add_to_playlist, &self.sheet_add_to_playlist] {
+            btn.set_sensitive(can_add_playlist);
+            btn.set_tooltip_text(Some(playlist_tip));
+            btn.update_property(&[gtk::accessible::Property::Label(playlist_tip)]);
+        }
     }
 }
 

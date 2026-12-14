@@ -54,18 +54,15 @@ impl Ui {
         self.intro.set_visible(!page.intro().is_empty());
         self.banner.set_revealed(false);
 
-        if let Some(index) = self.sidebar_pages.iter().position(|target| *target == page) {
-            let row = self.sidebar_list.row_at_index(index as i32);
-            self.sidebar_list.select_row(row.as_ref());
-        } else {
-            self.sidebar_list.unselect_all();
-        }
+        self.sync_sidebar_selection(&page);
 
         self.track_list.replace(None);
         self.card_grid.replace(None);
         self.next_cursor.set(None);
         self.loading_more.set(false);
         self.loaded_pages.set(1);
+        clear(&self.header_actions);
+        self.header_actions.set_visible(false);
         clear(&self.tools);
         clear(&self.results);
         clear(&self.footer);
@@ -101,15 +98,16 @@ impl Ui {
                 switcher.append(button);
             }
             self.tools.append(&switcher);
+        } else if let Page::Playlist { id, dir_id, .. } = &page
+            && self.credential().is_some()
+        {
+            self.setup_playlist_tools(id.clone(), *dir_id, request);
         }
         self.sync_sub_header();
 
         let account_epoch = self.account_epoch();
         let has_shortcuts = if page == Page::Discover {
             self.cards(catalog::channel_links(), &self.results, true);
-            true
-        } else if page == Page::Library && self.account.borrow().is_some() {
-            self.cards(catalog::library_links(), &self.results, true);
             true
         } else {
             false
@@ -135,7 +133,7 @@ impl Ui {
             self.show_status(
                 "avatar-default-symbolic",
                 "需要登录 QQ 音乐",
-                "登录后即可访问你的乐库、收藏列表、每日推荐和私人 FM。",
+                "登录后即可访问你的歌单、收藏列表、每日推荐和私人 FM。",
                 Some(&login_btn),
             );
             return;
@@ -226,9 +224,6 @@ impl Ui {
         if page == &Page::Discover && !content.cards.is_empty() {
             self.results.append(&label("推荐歌单", "title-3"));
         }
-        if page == &Page::Library && !content.cards.is_empty() {
-            self.results.append(&label("自建与收藏", "title-3"));
-        }
         if !content.cards.is_empty() {
             self.cards(content.cards, &self.results, false);
         }
@@ -239,7 +234,14 @@ impl Ui {
         self.banner.set_revealed(content.partial);
         self.next_cursor.set(content.next);
         if !has_content {
-            if has_shortcuts {
+            if matches!(page, Page::Playlist { .. }) {
+                self.show_status(
+                    "folder-music-symbolic",
+                    "歌单暂无歌曲",
+                    "可以在播放面板中将歌曲添加到此歌单。",
+                    None::<&gtk::Widget>,
+                );
+            } else if has_shortcuts {
                 let empty = adw::StatusPage::builder()
                     .icon_name("folder-music-symbolic")
                     .title("这里暂时没有内容")

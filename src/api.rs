@@ -2,6 +2,7 @@
 
 mod favorites;
 mod media;
+mod playlists;
 mod session;
 mod transport;
 
@@ -16,6 +17,8 @@ use qqmusic_api::{Client, Credential, ErrorCategory, QmError, Song};
 use favorites::LikedCache;
 pub(crate) use favorites::parse_liked_page_songs;
 use media::media_url;
+use playlists::PlaylistCache;
+pub use playlists::{PlaylistRelation, validate_playlist_name};
 pub use session::{AccountProfile, QrChannel, QrPoll};
 use transport::new_qq_client;
 
@@ -112,6 +115,7 @@ pub struct Api {
     songs: Arc<Mutex<HashMap<String, Song>>>,
     lyrics_cache: Arc<Mutex<HashMap<String, Option<crate::lyrics::TrackLyrics>>>>,
     liked_cache: Arc<Mutex<LikedCache>>,
+    playlist_cache: Arc<Mutex<PlaylistCache>>,
 }
 
 impl Api {
@@ -145,6 +149,7 @@ impl Api {
             songs: Arc::new(Mutex::new(HashMap::new())),
             lyrics_cache: Arc::new(Mutex::new(HashMap::new())),
             liked_cache: Arc::new(Mutex::new(LikedCache::default())),
+            playlist_cache: Arc::new(Mutex::new(PlaylistCache::default())),
         })
     }
 

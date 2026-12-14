@@ -6,6 +6,7 @@ mod artwork;
 mod lists;
 mod navigation;
 mod pagination;
+mod playlists;
 mod queue_feed;
 mod widgets;
 mod window;
@@ -28,7 +29,9 @@ use crate::{
     theme::CoverTheme,
 };
 
-pub use widgets::{artwork_box, clear, clear_list, column, icon_button, label};
+pub use widgets::{
+    artwork_box, clear, clear_list, column, icon_button, label, popover_action_button,
+};
 
 const MAX_AUTO_PAGES: usize = 20;
 const QUEUE_PREFETCH_THRESHOLD: usize = 3;
@@ -86,6 +89,15 @@ pub struct Ui {
     banner: adw::Banner,
     sidebar_list: gtk::ListBox,
     sidebar_pages: Vec<Page>,
+    sidebar_create_playlist: gtk::Button,
+    owned_playlists_section: gtk::Box,
+    owned_playlists_empty: gtk::Label,
+    owned_playlists_list: gtk::ListBox,
+    owned_playlist_pages: RefCell<Vec<Page>>,
+    collected_playlists_section: gtk::Box,
+    collected_playlists_list: gtk::ListBox,
+    collected_playlist_pages: RefCell<Vec<Page>>,
+    sidebar_playlist_request: Cell<u64>,
     content_stack: gtk::Stack,
     status_page: adw::StatusPage,
     page_spinner: gtk::Spinner,
@@ -95,6 +107,7 @@ pub struct Ui {
     intro: gtk::Label,
     back: gtk::Button,
     refresh: gtk::Button,
+    header_actions: gtk::Box,
     tools: gtk::Box,
     scroll: gtk::ScrolledWindow,
     results: gtk::Box,

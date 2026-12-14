@@ -90,6 +90,15 @@ impl Player {
                 }
             ));
         }
+        for btn in [&self.add_to_playlist, &self.sheet_add_to_playlist] {
+            btn.connect_clicked(glib::clone!(
+                #[weak]
+                ui,
+                move |_| {
+                    ui.add_current_track_to_playlist();
+                }
+            ));
+        }
         for btn in [
             &self.mute_button,
             &self.mini_mute_button,

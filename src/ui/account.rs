@@ -81,7 +81,9 @@ impl Ui {
             .append(Some(caption), Some("win.qq-account"));
         if logged_in {
             self.update_liked();
+            self.refresh_sidebar_playlists(true);
         } else {
+            self.clear_sidebar_playlists();
             self.player.clear();
             self.theme.set_texture(None);
         }
