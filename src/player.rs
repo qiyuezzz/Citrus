@@ -160,17 +160,21 @@ impl Player {
         !self.loading.get() && self.loaded.get() && media.is_ended()
     }
 
+    pub fn queued_mids(&self) -> std::collections::HashSet<String> {
+        self.queue.borrow().iter().map(|t| t.mid.clone()).collect()
+    }
+
     pub fn append_queue_tracks(&self, expected_queue_id: u64, extra: &[Track]) {
         if self.queue_id.get() != expected_queue_id || extra.is_empty() {
             return;
         }
         let (old_len, new_len) = {
             let mut queue = self.queue.borrow_mut();
-            let mut next = (**queue).clone();
+            let next = Rc::make_mut(&mut queue);
             let old_len = next.len();
             next.extend_from_slice(extra);
             let new_len = next.len();
-            *queue = Rc::new(next);
+
             (old_len, new_len)
         };
         self.order.borrow_mut().extend_queue(old_len, new_len);

@@ -48,6 +48,7 @@ impl Ui {
 
     pub fn clear_queue_feed(&self) {
         self.queue_feed.replace(None);
+        self.queue_scan.replace(None);
     }
 
     fn active_view_owns_queue(&self, queue_id: u64) -> bool {
@@ -140,37 +141,89 @@ impl Ui {
         });
     }
 
+    // 普通歌单的队列是播放时的快照。编辑后重新扫描未完成的预取，保留已排好的歌曲。
+    pub(super) fn invalidate_queue_scan(&self, dir: Option<u64>) {
+        if let Some((page, dirty)) = self.queue_scan.borrow().as_ref()
+            && matches_source(page, dir)
+        {
+            dirty.set(true);
+        }
+    }
+
     pub(super) fn continue_queue_load(
         self: &Rc<Self>,
         page: Page,
-        cursor: u64,
+        mut cursor: u64,
         queue_id: u64,
-        remaining_pages: usize,
+        mut remaining_pages: usize,
     ) {
-        if remaining_pages == 0 || !self.player.is_queue(queue_id) {
-            return;
-        }
-        let task = self.request_page(page.clone(), cursor);
+        let dirty = Rc::new(std::cell::Cell::new(false));
+        self.queue_scan.replace(Some((page.clone(), dirty.clone())));
+        let epoch = self.account_epoch();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let Ok(content) = task.await else {
-                return;
-            };
-            let Some(ui) = weak.upgrade() else { return };
-            if !ui.player.is_queue(queue_id) {
-                return;
+            let mut seen = None;
+            while remaining_pages > 0 {
+                let Some(ui) = weak.upgrade() else { return };
+                if !ui.player.is_queue(queue_id) || ui.account_epoch() != epoch {
+                    return;
+                }
+                let task = ui.request_page(page.clone(), cursor);
+                drop(ui);
+                let result = task.await;
+                let Some(ui) = weak.upgrade() else { return };
+                if !ui.player.is_queue(queue_id) || ui.account_epoch() != epoch {
+                    return;
+                }
+                if dirty.replace(false) {
+                    cursor = 0;
+                    remaining_pages = super::MAX_AUTO_PAGES;
+                    seen = Some(ui.player.queued_mids());
+                    continue;
+                }
+                let Ok(mut content) = result else { break };
+                if let Some(mids) = &mut seen {
+                    content.tracks.retain(|t| mids.insert(t.mid.clone()));
+                }
+                ui.player.append_queue_tracks(queue_id, &content.tracks);
+                let Some(next) = content.next else { break };
+                cursor = next;
+                remaining_pages -= 1;
             }
-            ui.player.append_queue_tracks(queue_id, &content.tracks);
-            if let Some(next) = content.next {
-                ui.continue_queue_load(page, next, queue_id, remaining_pages - 1);
+            if let Some(ui) = weak.upgrade()
+                && ui.player.is_queue(queue_id)
+            {
+                ui.queue_scan.replace(None);
             }
         });
+    }
+}
+
+fn matches_source(page: &Page, dir: Option<u64>) -> bool {
+    match page {
+        Page::Liked => dir.is_none(),
+        Page::Playlist { dir_id, .. } => dir.is_some() && *dir_id == dir,
+        _ => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_only_invalidate_the_matching_source() {
+        let page = Page::Playlist {
+            id: "1".into(),
+            name: String::new(),
+            dir_id: Some(3),
+        };
+        assert!(matches_source(&page, Some(3)));
+        assert!(!matches_source(&page, Some(4)));
+        assert!(!matches_source(&page, None));
+        assert!(matches_source(&Page::Liked, None));
+        assert!(!matches_source(&Page::Guess, None));
+    }
 
     fn waiting_feed() -> QueueFeed {
         QueueFeed {

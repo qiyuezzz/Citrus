@@ -9,7 +9,6 @@ use crate::theme::CoverTheme;
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 impl Ui {
@@ -240,10 +239,13 @@ impl Ui {
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
-        let canvas = column(12);
-        canvas.add_css_class("content-canvas");
+        scroll.add_css_class("content-scroll");
+        let content_view = column(0);
+        content_view.set_hexpand(true);
+        content_view.set_vexpand(true);
 
         let sub_header_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        sub_header_row.add_css_class("content-sub-header");
         sub_header_row.set_visible(false);
         let intro = label("", "dim-label");
         intro.set_hexpand(true);
@@ -254,9 +256,19 @@ impl Ui {
         tools.set_valign(gtk::Align::Center);
         sub_header_row.append(&intro);
         sub_header_row.append(&tools);
-        canvas.append(&sub_header_row);
+        let sub_header_clamp = adw::Clamp::builder()
+            .maximum_size(920)
+            .tightening_threshold(680)
+            .child(&sub_header_row)
+            .build();
+        sub_header_row
+            .bind_property("visible", &sub_header_clamp, "visible")
+            .sync_create()
+            .build();
+        content_view.append(&sub_header_clamp);
 
         let inline_spinner_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        inline_spinner_box.add_css_class("content-footer-bar");
         inline_spinner_box.set_halign(gtk::Align::Center);
         inline_spinner_box.set_visible(false);
         let inline_spinner = gtk::Spinner::new();
@@ -265,18 +277,20 @@ impl Ui {
         inline_spinner_box.append(&inline_loading_label);
 
         let results = column(12);
-        canvas.append(&results);
-        canvas.append(&inline_spinner_box);
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        footer.set_halign(gtk::Align::Center);
-        canvas.append(&footer);
-
-        let content_clamp = adw::Clamp::builder()
+        results.add_css_class("content-results");
+        let results_clamp = adw::Clamp::builder()
             .maximum_size(920)
             .tightening_threshold(680)
-            .child(&canvas)
+            .child(&results)
             .build();
-        scroll.set_child(Some(&content_clamp));
+        scroll.set_child(Some(&results_clamp));
+        content_view.append(&scroll);
+        content_view.append(&inline_spinner_box);
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        footer.add_css_class("content-footer-bar");
+        footer.set_halign(gtk::Align::Center);
+        footer.set_visible(false);
+        content_view.append(&footer);
 
         let loading_box = column(12);
         loading_box.set_valign(gtk::Align::Center);
@@ -296,7 +310,7 @@ impl Ui {
             .hexpand(true)
             .vexpand(true)
             .build();
-        content_stack.add_named(&scroll, Some("content"));
+        content_stack.add_named(&content_view, Some("content"));
         content_stack.add_named(&loading_box, Some("loading"));
         content_stack.add_named(&status_page, Some("status"));
 
@@ -406,7 +420,7 @@ impl Ui {
             account: RefCell::new(None),
             account_epoch: Cell::new(0),
             restoring_account: Cell::new(false),
-            artwork_cache: Rc::new(RefCell::new(HashMap::new())),
+            artwork_cache: Default::default(),
             account_actions,
             account_header,
             toasts,
@@ -442,6 +456,7 @@ impl Ui {
             header_actions,
             tools,
             scroll,
+            results_clamp,
             results,
             footer,
             location: RefCell::new((Page::Liked, 0)),
@@ -453,6 +468,7 @@ impl Ui {
             loading_more: Cell::new(false),
             loaded_pages: Cell::new(1),
             queue_feed: RefCell::new(None),
+            queue_scan: RefCell::new(None),
         });
 
         ui.connect(app);

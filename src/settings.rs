@@ -171,7 +171,7 @@ impl Settings {
         }
     }
 
-    pub fn to_json_value(&self) -> serde_json::Value {
+    pub fn to_json_value(self) -> serde_json::Value {
         json!({
             "cover_gradient": self.cover_gradient,
             "top_bar_lyrics": self.top_bar_lyrics,

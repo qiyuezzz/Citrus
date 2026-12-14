@@ -10,7 +10,9 @@ use gtk::{gio, glib};
 
 #[cfg(test)]
 use artwork::cache_art_bytes_in_dir;
-pub use artwork::{cache_art_bytes, cached_art_uri, normalize_art_url};
+pub use artwork::{
+    cache_art_bytes, cache_thumbnail, cached_art_uri, cached_bytes, normalize_art_url,
+};
 use metadata::{build_changed_properties, metadata_to_variant};
 pub use metadata::{split_artists, track_object_path};
 

@@ -18,7 +18,7 @@ cargo run --locked
 
 | 功能 | 代码位置 |
 | --- | --- |
-| 窗口与页面 | `ui/window.rs` 组装窗口，`actions.rs` 绑定操作，`navigation.rs` 切换页面，`lists.rs` 渲染列表，`playlists.rs` 处理歌单管理弹窗与交互 |
+| 窗口与页面 | `ui/window.rs` 组装窗口，`actions.rs` 绑定操作，`navigation.rs` 切换页面，`lists.rs` 渲染列表，`playlists.rs` 管理侧栏和歌单操作，`playlists/` 处理管理弹窗和添加歌曲 |
 | 分页与队列 | `ui/pagination.rs` 追加当前页面，`ui/queue_feed.rs` 管理后台预取、重试游标和播完续播 |
 | 搜索与乐库 | `catalog.rs` 定义页面和数据模型，按页面分派到 `catalog/` 下的搜索、发现、推荐和乐库模块 |
 | 登录与请求 | `login/` 处理授权窗口和二维码交互，`api/` 处理会话、请求传输、收藏、歌单和媒体地址 |
@@ -38,7 +38,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-音频流测试会在本机回环地址启动临时 HTTP 服务，需要允许绑定本地端口。
+音频流测试会在本机回环地址启动临时 HTTP 服务，需要允许绑定本地端口。有 GTK 图形环境时，可运行 `cargo test --locked virtual_grid_recycles_rows -- --ignored`，用 2,000 首模拟歌曲检查网格复用、增删和滚动。
+
+歌曲列表使用 GTK GridView 和 150×150 缩略图，播放器使用 300×300 封面。列表及卡片在内存中最多缓存 200 张纹理。磁盘缓存在 `$XDG_CACHE_HOME/echoplayer`（默认 `~/.cache/echoplayer`）下，`thumbnails` 和 `mpris` 分别保留最多 256 和 24 张图片。超过 7 天的图片在下次从磁盘读取时重新下载。
 
 ## 打包与发布
 

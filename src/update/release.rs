@@ -1,10 +1,15 @@
 //! 查询 GitHub Releases 最新版本，匹配发行版安装包并完成流式下载与 SHA-256 校验。
 
+mod format;
+mod platform;
+pub use format::{format_bytes, format_release_notes_markup};
+pub use platform::{PackageFormat, Version};
+#[cfg(test)]
+use std::path::Path;
 use std::{
-    cmp::Ordering,
     fs,
     io::Write,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -28,168 +33,6 @@ const ALLOWED_GITHUB_HOSTS: [&str; 5] = [
     "release-assets.githubusercontent.com",
     "github-releases.githubusercontent.com",
 ];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Version {
-    pub major: u64,
-    pub minor: u64,
-    pub patch: u64,
-    pub pre: Option<String>,
-}
-
-impl Version {
-    pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        let without_v = trimmed
-            .strip_prefix('v')
-            .or_else(|| trimmed.strip_prefix('V'))
-            .unwrap_or(trimmed);
-        let without_build = without_v
-            .split_once('+')
-            .map_or(without_v, |(head, _)| head);
-        let (core, pre) = match without_build.split_once('-') {
-            Some((core, pre)) if !pre.is_empty() => (core, Some(pre.to_owned())),
-            Some((core, _)) => (core, None),
-            None => (without_build, None),
-        };
-        let mut parts = core.split('.');
-        let major = parts.next()?.parse().ok()?;
-        let minor = parts.next()?.parse().ok()?;
-        let patch = parts.next()?.parse().ok()?;
-        if parts.next().is_some() {
-            return None;
-        }
-        Some(Self {
-            major,
-            minor,
-            patch,
-            pre,
-        })
-    }
-}
-
-impl Ord for Version {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)) {
-            Ordering::Equal => match (&self.pre, &other.pre) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(a), Some(b)) => compare_prerelease(a, b),
-            },
-            non_eq => non_eq,
-        }
-    }
-}
-
-impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-fn compare_prerelease(a: &str, b: &str) -> Ordering {
-    let mut parts_a = a.split('.');
-    let mut parts_b = b.split('.');
-    loop {
-        match (parts_a.next(), parts_b.next()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(sa), Some(sb)) => {
-                let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
-                    (Ok(na), Ok(nb)) => na.cmp(&nb),
-                    (Ok(_), Err(_)) => Ordering::Less,
-                    (Err(_), Ok(_)) => Ordering::Greater,
-                    (Err(_), Err(_)) => sa.cmp(sb),
-                };
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PackageFormat {
-    Rpm,
-    Deb,
-    Unknown,
-}
-
-impl PackageFormat {
-    pub fn detect() -> Self {
-        if let Ok(content) = fs::read_to_string("/etc/os-release") {
-            let detected = Self::detect_from_os_release(&content);
-            if detected != Self::Unknown {
-                return detected;
-            }
-        }
-        let has_rpm = Path::new("/usr/bin/rpm").exists();
-        let has_deb = Path::new("/usr/bin/dpkg").exists();
-        match (has_rpm, has_deb) {
-            (true, false) => Self::Rpm,
-            (false, true) => Self::Deb,
-            _ => Self::Unknown,
-        }
-    }
-
-    pub fn detect_from_os_release(content: &str) -> Self {
-        let mut id = None;
-        let mut id_like = None;
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if let Some(val) = trimmed.strip_prefix("ID=") {
-                id = Some(unquote_os_release(val));
-            } else if let Some(val) = trimmed.strip_prefix("ID_LIKE=") {
-                id_like = Some(unquote_os_release(val));
-            }
-        }
-        for value in [id.as_deref(), id_like.as_deref()].into_iter().flatten() {
-            for token in value.split_whitespace() {
-                match token.to_ascii_lowercase().as_str() {
-                    "fedora" | "rhel" | "centos" | "rocky" | "almalinux" | "opensuse"
-                    | "opensuse-tumbleweed" | "opensuse-leap" | "suse" | "ol" => return Self::Rpm,
-                    "debian" | "ubuntu" | "linuxmint" | "pop" | "elementary" | "kali" | "zorin" => {
-                        return Self::Deb;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Self::Unknown
-    }
-
-    pub fn extension(self) -> Option<&'static str> {
-        match self {
-            Self::Rpm => Some(".rpm"),
-            Self::Deb => Some(".deb"),
-            Self::Unknown => None,
-        }
-    }
-
-    pub fn install_command(self, path: &Path) -> Option<String> {
-        let escaped = path.to_string_lossy().replace('\'', "'\\''");
-        match self {
-            Self::Rpm => Some(format!("sudo dnf install '{escaped}'")),
-            Self::Deb => Some(format!("sudo apt install '{escaped}'")),
-            Self::Unknown => None,
-        }
-    }
-}
-
-fn unquote_os_release(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.len() >= 2
-        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
-            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
-    {
-        trimmed[1..trimmed.len() - 1].to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseAsset {
@@ -217,7 +60,7 @@ pub enum CheckOutcome {
         current: String,
         latest_tag: Option<String>,
     },
-    Available(ReleaseInfo),
+    Available(Box<ReleaseInfo>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,157 +236,12 @@ pub fn parse_sha256sums(content: &str, filename: &str) -> Option<String> {
         let rest = parts.next()?.trim();
         let candidate = rest.strip_prefix('*').unwrap_or(rest).trim();
         let candidate = candidate.strip_prefix("./").unwrap_or(candidate);
-        if candidate == filename
-            && hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        if candidate == filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
         {
             return Some(hash.to_ascii_lowercase());
         }
     }
     None
-}
-
-pub fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = 1024.0 * 1024.0;
-    if bytes as f64 >= MB {
-        format!("{:.1} MB", bytes as f64 / MB)
-    } else if bytes as f64 >= KB {
-        format!("{:.0} KB", bytes as f64 / KB)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
-pub fn format_release_notes_markup(markdown: &str) -> String {
-    let mut lines = Vec::new();
-    let mut prev_blank = true;
-
-    for raw in markdown.lines() {
-        let trimmed_end = raw.trim_end();
-        let trimmed = trimmed_end.trim_start();
-        if trimmed.is_empty() {
-            if !prev_blank {
-                lines.push(String::new());
-                prev_blank = true;
-            }
-            continue;
-        }
-        prev_blank = false;
-
-        let indent_spaces = trimmed_end.len() - trimmed.len();
-        if let Some(heading) = strip_markdown_heading(trimmed) {
-            let formatted = format_inline_markup(heading);
-            lines.push(format!("<b>{formatted}</b>"));
-        } else if let Some(item) = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-        {
-            let prefix = if indent_spaces >= 2 { "  • " } else { "• " };
-            let formatted = format_inline_markup(item.trim_start());
-            lines.push(format!("{prefix}{formatted}"));
-        } else {
-            lines.push(format_inline_markup(trimmed));
-        }
-    }
-
-    while lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    if lines.is_empty() {
-        "此版本未附带更新说明。".to_owned()
-    } else {
-        lines.join("\n")
-    }
-}
-
-fn strip_markdown_heading(line: &str) -> Option<&str> {
-    let hashes = line.bytes().take_while(|&b| b == b'#').count();
-    if (1..=6).contains(&hashes) {
-        let rest = &line[hashes..];
-        rest.strip_prefix(' ').map(str::trim)
-    } else {
-        None
-    }
-}
-
-fn format_inline_markup(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-
-    while !rest.is_empty() {
-        let next_special = rest
-            .char_indices()
-            .find(|(_, ch)| matches!(ch, '*' | '`' | '['))
-            .map(|(idx, _)| idx);
-
-        let Some(pos) = next_special else {
-            push_escaped_xml(&mut out, rest);
-            break;
-        };
-
-        if pos > 0 {
-            push_escaped_xml(&mut out, &rest[..pos]);
-            rest = &rest[pos..];
-        }
-
-        if let Some(after_bold) = rest.strip_prefix("**")
-            && let Some(end) = after_bold.find("**")
-            && end > 0
-        {
-            out.push_str("<b>");
-            push_escaped_xml(&mut out, &after_bold[..end]);
-            out.push_str("</b>");
-            rest = &after_bold[end + 2..];
-            continue;
-        }
-
-        if let Some(after_code) = rest.strip_prefix('`')
-            && let Some(end) = after_code.find('`')
-            && end > 0
-        {
-            out.push_str("<tt>");
-            push_escaped_xml(&mut out, &after_code[..end]);
-            out.push_str("</tt>");
-            rest = &after_code[end + 1..];
-            continue;
-        }
-
-        if let Some(after_bracket) = rest.strip_prefix('[')
-            && let Some(close_bracket) = after_bracket.find("](")
-            && let Some(close_paren) = after_bracket[close_bracket + 2..].find(')')
-        {
-            let label = &after_bracket[..close_bracket];
-            let url = &after_bracket[close_bracket + 2..close_bracket + 2 + close_paren];
-            if !label.is_empty() && (url.starts_with("https://") || url.starts_with("http://")) {
-                push_escaped_xml(&mut out, label);
-                rest = &after_bracket[close_bracket + 2 + close_paren + 1..];
-                continue;
-            }
-        }
-
-        let mut chars = rest.chars();
-        if let Some(ch) = chars.next() {
-            let mut buf = [0_u8; 4];
-            push_escaped_xml(&mut out, ch.encode_utf8(&mut buf));
-            rest = chars.as_str();
-        }
-    }
-
-    out
-}
-
-fn push_escaped_xml(out: &mut String, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
 }
 
 fn http_client() -> Result<&'static reqwest::Client, String> {
@@ -605,7 +303,7 @@ pub async fn check_for_update() -> Result<CheckOutcome, String> {
     let format = PackageFormat::detect();
     let release = parse_latest_release(&body, format, std::env::consts::ARCH)?;
     if release.version > current_version {
-        Ok(CheckOutcome::Available(release))
+        Ok(CheckOutcome::Available(Box::new(release)))
     } else {
         Ok(CheckOutcome::UpToDate {
             current: CURRENT_VERSION.to_owned(),
@@ -738,7 +436,7 @@ pub async fn download_package(
             total,
             stage: DownloadStage::Verifying,
         });
-        let expected = fetch_expected_sha256(&client, checksums, &asset.name).await?;
+        let expected = fetch_expected_sha256(client, checksums, &asset.name).await?;
         if actual_sha256 != expected {
             return Err("安装包 SHA-256 校验未通过，文件可能已损坏，请重试。".into());
         }

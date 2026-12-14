@@ -37,3 +37,8 @@ assets = [
     ["data/icons/hicolor/scalable/apps/io.github.echoplayer.Desktop.svg", "usr/share/icons/hicolor/scalable/apps/io.github.echoplayer.Desktop.svg", "644"],
     ["data/icons/hicolor/symbolic/apps/io.github.echoplayer.Desktop-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/io.github.echoplayer.Desktop-symbolic.svg", "644"],
 ]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

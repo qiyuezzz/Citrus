@@ -1,7 +1,7 @@
 //! 在界面与播放器之间编排播放流程，包括队列切换、音源加载、暂停和续播。
 
 use crate::catalog::Track;
-use crate::mpris::{cached_art_uri, normalize_art_url};
+use crate::mpris::normalize_art_url;
 use crate::stream::HttpAudioStream;
 use crate::ui::Ui;
 use adw::prelude::*;
@@ -143,7 +143,7 @@ impl Ui {
         player.loading.set(true);
         player.loaded.set(false);
         player.stop_media();
-        let initial_art = cached_art_uri(&track.cover).or_else(|| normalize_art_url(&track.cover));
+        let initial_art = normalize_art_url(&track.cover);
         player.mpris_art_url.replace(initial_art);
         player.begin_lyrics_loading(&track.title, &track.artist);
         let initial_artist = if track.artist.is_empty() {

@@ -41,6 +41,7 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub seconds: u64,
+    pub thumbnail: String,
     pub cover: String,
 }
 
@@ -137,7 +138,11 @@ pub fn channel_links() -> Vec<Card> {
     vec![
         Card::link(Page::NewSongs, "最新发行单曲", "media-optical-symbolic"),
         Card::link(Page::Charts, "热门与飙升榜单", "view-list-ordered-symbolic"),
-        Card::link(Page::Categories, "按风格与场景浏览", "folder-music-symbolic"),
+        Card::link(
+            Page::Categories,
+            "按风格与场景浏览",
+            "folder-music-symbolic",
+        ),
         Card::link(Page::Radios, "主题与心情电台", "network-wireless-symbolic"),
     ]
 }
@@ -188,6 +193,7 @@ fn convert_songs(api: &Api, songs: Vec<Song>) -> Vec<Track> {
         .into_iter()
         .map(|song| {
             let cover = song.cover_url(300);
+            let thumbnail = song.cover_url(150);
             let artist = song
                 .singer
                 .iter()
@@ -220,6 +226,7 @@ fn convert_songs(api: &Api, songs: Vec<Song>) -> Vec<Track> {
                 album,
                 seconds: song.interval.max(0) as u64,
                 cover,
+                thumbnail,
             }
         })
         .collect()

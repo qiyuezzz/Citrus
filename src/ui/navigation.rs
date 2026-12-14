@@ -47,7 +47,6 @@ impl Ui {
         let has_history = !self.history.borrow().is_empty();
         self.back.set_visible(has_history);
         self.back.set_sensitive(has_history);
-        self.scroll.vadjustment().set_value(0.0);
 
         self.window_title.set_title(page.title());
         self.intro.set_text(page.intro());
@@ -59,6 +58,10 @@ impl Ui {
         self.track_list.replace(None);
         self.card_grid.replace(None);
         self.next_cursor.set(None);
+        if self.results_clamp.parent().is_none() {
+            self.scroll.set_child(Some(&self.results_clamp));
+        }
+        self.scroll.vadjustment().set_value(0.0);
         self.loading_more.set(false);
         self.loaded_pages.set(1);
         clear(&self.header_actions);
@@ -66,6 +69,7 @@ impl Ui {
         clear(&self.tools);
         clear(&self.results);
         clear(&self.footer);
+        self.footer.set_visible(false);
         self.busy(false, false);
 
         if let Page::Search { keyword, playlists } = &page {

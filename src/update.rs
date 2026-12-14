@@ -41,7 +41,7 @@ pub fn schedule_startup_check(ui: &Rc<Ui>) {
                 return;
             };
             if let Some(ui) = weak_ui.upgrade() {
-                ui.set_available_update(Some(info));
+                ui.set_available_update(Some(*info));
             }
         });
     });
@@ -426,6 +426,7 @@ impl UpdateDialog {
                     state.stack.set_visible_child_name("up_to_date");
                 }
                 Ok(CheckOutcome::Available(info)) => {
+                    let info = *info;
                     if let Some(ui) = state.ui.upgrade() {
                         ui.set_available_update(Some(info.clone()));
                     }

@@ -1,12 +1,38 @@
 //! 追加当前页面的卡片与歌曲，协调视口补满、自动翻页和播放队列更新。
 
 use super::{Ui, clear};
-use crate::catalog::Track;
 use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
 
+fn shifted_offset(cursor: Option<u64>, inserted: bool) -> Option<u64> {
+    cursor.map(|n| {
+        if inserted {
+            n.saturating_add(1)
+        } else {
+            n.saturating_sub(1)
+        }
+    })
+}
+
 impl Ui {
+    // 仅用于按 song_begin 分页的列表。游标包含被过滤的歌曲，不能用可见行数代替。
+    pub(super) fn adjust_offset(self: &Rc<Self>, inserted: bool) {
+        self.next_cursor
+            .set(shifted_offset(self.next_cursor.get(), inserted));
+        if self.loading_more.get() {
+            self.retry_after_edit();
+        } else if !inserted {
+            self.schedule_fill_viewport(self.view_request.get());
+        }
+    }
+
+    pub(super) fn retry_after_edit(self: &Rc<Self>) {
+        self.loading_more.set(false);
+        self.view_request.set(self.view_request.get() + 1);
+        self.load_more();
+    }
+
     pub(super) fn schedule_fill_viewport(self: &Rc<Self>, expected_request: u64) {
         let weak = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
@@ -51,6 +77,7 @@ impl Ui {
         }
         self.busy(true, true);
         clear(&self.footer);
+        self.footer.set_visible(false);
 
         let task = self.request_page(page.clone(), cursor);
         let weak = Rc::downgrade(self);
@@ -97,6 +124,7 @@ impl Ui {
             match result {
                 Ok(content) => {
                     clear(&ui.footer);
+                    ui.footer.set_visible(false);
                     ui.next_cursor.set(content.next);
                     ui.loaded_pages.set(ui.loaded_pages.get() + 1);
                     if content.partial {
@@ -114,23 +142,11 @@ impl Ui {
                         ui.append_cards(grid, content.cards);
                     }
                     if added_tracks {
-                        let start_idx = ui.track_list.borrow().as_ref().map_or(0, |v| v.rows.len());
-                        let built: Vec<(Track, gtk::FlowBoxChild, gtk::Label)> = content
-                            .tracks
-                            .into_iter()
-                            .enumerate()
-                            .map(|(offset, track)| {
-                                let (row, number) = ui.track_row(start_idx + offset, &track, &page);
-                                (track, row, number)
-                            })
-                            .collect();
-                        if let Some(view) = ui.track_list.borrow_mut().as_mut() {
-                            let mut tracks_mut = view.tracks.borrow_mut();
-                            for (track, row, number) in built {
-                                view.list.append(&row);
-                                view.rows.push((track.mid.clone(), row, number));
-                                tracks_mut.push(track);
-                            }
+                        let model = ui.track_list.borrow().as_ref().map(|v| v.model.clone());
+                        if let Some(model) = model {
+                            super::lists::append_tracks(&model, content.tracks);
+                        } else {
+                            ui.tracks(content.tracks);
                         }
                     }
                     if let Some(qid) = active_qid {
@@ -155,9 +171,18 @@ impl Ui {
                             }
                         ));
                         ui.footer.append(&retry);
+                        ui.footer.set_visible(true);
                     }
                 }
             }
         });
     }
+}
+
+#[test]
+fn edits_shift_offsets_without_reopening_finished_pages() {
+    assert_eq!(shifted_offset(Some(40), false), Some(39));
+    assert_eq!(shifted_offset(Some(40), true), Some(41));
+    assert_eq!(shifted_offset(None, true), None);
+    assert_eq!(shifted_offset(Some(0), false), Some(0));
 }

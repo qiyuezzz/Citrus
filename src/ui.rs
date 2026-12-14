@@ -8,12 +8,12 @@ mod navigation;
 mod pagination;
 mod playlists;
 mod queue_feed;
+mod track_grid;
 mod widgets;
 mod window;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     future::Future,
     rc::Rc,
 };
@@ -23,7 +23,7 @@ use gtk::{gdk, gio};
 
 use crate::{
     api::{Api, Error, Result},
-    catalog::{self, Content, Page, Track},
+    catalog::{self, Content, Page},
     player::Player,
     settings::{PlayMode, Settings, WindowSize},
     theme::CoverTheme,
@@ -55,9 +55,7 @@ pub struct Account {
 
 struct TrackListView {
     page: Page,
-    list: gtk::FlowBox,
-    tracks: Rc<RefCell<Vec<Track>>>,
-    rows: Vec<(String, gtk::FlowBoxChild, gtk::Label)>,
+    model: gio::ListStore,
     queue_id: Cell<Option<u64>>,
 }
 
@@ -74,7 +72,7 @@ pub struct Ui {
     pub account: RefCell<Option<Account>>,
     account_epoch: Cell<u64>,
     restoring_account: Cell<bool>,
-    artwork_cache: Rc<RefCell<HashMap<String, gdk::Texture>>>,
+    artwork_cache: Rc<artwork::ArtworkCache>,
     account_actions: gio::Menu,
     account_header: AccountMenuHeader,
     toasts: adw::ToastOverlay,
@@ -110,6 +108,7 @@ pub struct Ui {
     header_actions: gtk::Box,
     tools: gtk::Box,
     scroll: gtk::ScrolledWindow,
+    results_clamp: adw::Clamp,
     results: gtk::Box,
     footer: gtk::Box,
     location: RefCell<Location>,
@@ -121,6 +120,7 @@ pub struct Ui {
     loading_more: Cell<bool>,
     loaded_pages: Cell<usize>,
     queue_feed: RefCell<Option<QueueFeed>>,
+    queue_scan: RefCell<Option<(Page, Rc<Cell<bool>>)>>,
 }
 
 impl Ui {

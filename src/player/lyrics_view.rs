@@ -33,11 +33,7 @@ pub(super) struct LyricsView {
 }
 
 impl LyricsView {
-    pub(super) fn new(
-        show_translation: bool,
-        max_width_chars: i32,
-        show_header: bool,
-    ) -> Rc<Self> {
+    pub(super) fn new(show_translation: bool, max_width_chars: i32, show_header: bool) -> Rc<Self> {
         let root = column(10);
         root.set_vexpand(true);
         root.set_hexpand(true);
@@ -324,18 +320,9 @@ impl LyricsView {
 mod fade_bin {
     use std::cell::RefCell;
 
+    use gtk::glib;
     use gtk::prelude::*;
     use gtk::subclass::prelude::*;
-    use gtk::{gdk, glib, graphene, gsk};
-
-    pub(super) fn fade_stops(height: f32) -> (f32, f32) {
-        if !height.is_finite() || height <= 1.0 {
-            return (0.0, 1.0);
-        }
-        let top = (36.0 / height).clamp(0.0, 0.35);
-        let bottom = (1.0 - (28.0 / height).clamp(0.0, 0.35)).max(top);
-        (top, bottom)
-    }
 
     mod imp {
         use super::*;
@@ -374,31 +361,7 @@ mod fade_bin {
                 let Some(child) = child.as_ref() else {
                     return;
                 };
-                let width = obj.width() as f32;
-                let height = obj.height() as f32;
-                if width <= 0.0 || height <= 0.0 {
-                    obj.snapshot_child(child, snapshot);
-                    return;
-                }
-
-                let (top, bottom) = fade_stops(height);
-                let bounds = graphene::Rect::new(0.0, 0.0, width, height);
-                let start = graphene::Point::new(0.0, 0.0);
-                let end = graphene::Point::new(0.0, height);
-                let clear = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
-                let opaque = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
-                let stops = [
-                    gsk::ColorStop::new(0.0, clear),
-                    gsk::ColorStop::new(top, opaque),
-                    gsk::ColorStop::new(bottom, opaque),
-                    gsk::ColorStop::new(1.0, clear),
-                ];
-
-                snapshot.push_mask(gsk::MaskMode::Alpha);
-                snapshot.append_linear_gradient(&bounds, &start, &end, &stops);
-                snapshot.pop();
-                obj.snapshot_child(child, snapshot);
-                snapshot.pop();
+                crate::fade::snapshot(&*obj, child, snapshot, 36.0, 28.0);
             }
         }
     }
@@ -418,25 +381,6 @@ mod fade_bin {
             widget.set_parent(&obj);
             obj.imp().child.replace(Some(widget));
             obj
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::fade_stops;
-
-        #[test]
-        fn computes_monotonic_vertical_fade_stops() {
-            assert_eq!(fade_stops(0.0), (0.0, 1.0));
-            assert_eq!(fade_stops(f32::NAN), (0.0, 1.0));
-
-            let (small_top, small_bottom) = fade_stops(60.0);
-            assert!(small_top > 0.0 && small_top <= 0.35);
-            assert!(small_bottom >= small_top && small_bottom < 1.0);
-
-            let (top, bottom) = fade_stops(360.0);
-            assert!((top - 0.1).abs() < 1e-5);
-            assert!((bottom - (1.0 - 28.0 / 360.0)).abs() < 1e-5);
         }
     }
 }

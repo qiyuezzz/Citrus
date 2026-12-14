@@ -21,8 +21,16 @@
   margin: 4px 12px 8px;
 }
 
-.content-canvas {
+.content-sub-header {
+  padding: 8px 18px 4px;
+}
+
+.content-results {
   padding: 8px 18px 24px;
+}
+
+.content-footer-bar {
+  padding: 8px 18px 12px;
 }
 
 .card-grid flowboxchild {
@@ -61,21 +69,22 @@ button.media-card {
   padding: 6px 8px;
 }
 
-flowbox.ambient-track-list {
+gridview.ambient-track-list {
   background-color: transparent;
+  padding: 0 18px;
 }
 
-flowbox.ambient-track-list > flowboxchild {
+gridview.ambient-track-list > child {
   border-radius: 10px;
   padding: 0;
   background-color: transparent;
 }
 
-flowbox.ambient-track-list > flowboxchild:hover {
+gridview.ambient-track-list > child:hover {
   background-color: alpha(currentColor, 0.06);
 }
 
-flowbox.ambient-track-list > flowboxchild:active {
+gridview.ambient-track-list > child:active {
   background-color: alpha(currentColor, 0.10);
 }
 
@@ -86,7 +95,7 @@ flowbox.ambient-track-list > flowboxchild:active {
   transition: opacity 150ms ease;
 }
 
-flowboxchild.track-list-row:hover .track-play-overlay {
+gridview.ambient-track-list > child:hover .track-play-overlay {
   opacity: 1;
 }
 
@@ -98,7 +107,7 @@ flowboxchild.track-list-row:hover .track-play-overlay {
   transition: opacity 150ms ease;
 }
 
-flowboxchild.track-list-row:hover .track-row-action,
+gridview.ambient-track-list > child:hover .track-row-action,
 .track-row-action:hover,
 .track-row-action:focus-visible,
 .track-row-action:checked {
@@ -310,6 +319,8 @@ list.lyrics-list {
   padding: 36px 4px;
 }
 
+scrolledwindow.content-scroll > undershoot.top,
+scrolledwindow.content-scroll > undershoot.bottom,
 scrolledwindow.lyrics-scroll > undershoot.top,
 scrolledwindow.lyrics-scroll > undershoot.bottom {
   background: none;
