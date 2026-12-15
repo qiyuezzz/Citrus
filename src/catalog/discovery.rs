@@ -15,6 +15,7 @@ pub(super) async fn categories(client: &qqmusic_api::Client) -> Result<Content> 
     output.cards = items
         .into_iter()
         .map(|cat| Card {
+            search_terms: String::new(),
             target: Page::Category(cat.area_key, cat.title.clone()),
             title: cat.title,
             subtitle: String::new(),
@@ -60,6 +61,7 @@ pub(super) async fn charts(client: &qqmusic_api::Client) -> Result<Content> {
                         top.head_pic_url
                     };
                     Card {
+                        search_terms: String::new(),
                         target: Page::Chart(top.id.to_string(), title.clone(), top.period),
                         title,
                         subtitle: String::new(),
@@ -145,6 +147,7 @@ pub(super) async fn singers(
                 "未知歌手",
             );
             Card {
+                search_terms: String::new(),
                 target: Page::Singer {
                     mid: s.base.mid,
                     name: name.clone(),

@@ -10,6 +10,7 @@ mod lyrics_view;
 mod media;
 mod order;
 mod playback;
+mod session;
 
 use std::{
     cell::{Cell, RefCell},
@@ -30,7 +31,7 @@ use self::{lyrics_view::LyricsView, order::PlaybackOrder};
 enum HeartState {
     #[default]
     LoggedOut,
-    LocalTrack,
+    LocalTrack(bool),
     Loading,
     Ready(bool),
 }
@@ -47,6 +48,9 @@ pub struct Player {
     media_id: Cell<u64>,
     ui_ref: RefCell<Option<Weak<Ui>>>,
     dragging: Cell<bool>,
+    resume_us: Cell<Option<i64>>,
+    reading_session: Cell<bool>,
+    deferred_session: RefCell<Option<session::Session>>,
     pending_seek: Cell<Option<f64>>,
     seek_target: Cell<Option<f64>>,
     seek_timer: RefCell<Option<glib::SourceId>>,
@@ -123,6 +127,8 @@ impl Player {
     }
 
     pub fn clear(&self) {
+        self.resume_us.take();
+        self.deferred_session.take();
         self.request.set(self.request.get() + 1);
         self.like_request.set(self.like_request.get() + 1);
         self.queue_id.set(self.queue_id.get() + 1);

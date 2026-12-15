@@ -16,8 +16,8 @@ impl Ui {
     }
 
     pub fn show_add_to_playlist_dialog(self: &Rc<Self>, track: Track) {
-        if track.is_local() {
-            self.report("本地歌曲不支持添加到 QQ 音乐歌单");
+        if let Some(path) = track.local_path {
+            self.choose_local_playlist(path);
             return;
         }
         if self.credential().is_none() {

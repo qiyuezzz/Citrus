@@ -8,12 +8,14 @@ version = "0.3.0"
 dependencies = [
  "async-trait",
  "gtk4",
+ "jpeg-decoder",
  "keyring",
  "libadwaita",
  "lofty",
  "qqmusic-api",
  "rand 0.8.8",
  "reqwest",
+ "serde",
  "serde_json",
  "tokio",
  "webkit6",
@@ -1088,6 +1090,12 @@ dependencies = [
  "libc",
  "system-deps 7.0.8",
 ]
+
+[[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "js-sys"

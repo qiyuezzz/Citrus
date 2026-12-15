@@ -336,14 +336,6 @@ impl Ui {
         inline_spinner_box.append(&inline_spinner);
         inline_spinner_box.append(&inline_loading_label);
 
-        let results = column(12);
-        results.add_css_class("content-results");
-        let results_clamp = adw::Clamp::builder()
-            .maximum_size(920)
-            .tightening_threshold(680)
-            .child(&results)
-            .build();
-        scroll.set_child(Some(&results_clamp));
         content_view.append(&scroll);
         content_view.append(&inline_spinner_box);
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -480,12 +472,8 @@ impl Ui {
             auto_check_updates: Cell::new(settings.auto_check_updates),
             remember_window_size: Cell::new(settings.remember_window_size),
             window_size: Cell::new(settings.window_size),
-            local_library: crate::local::LocalLibrary::default(),
-            local_folders: RefCell::new(settings.local_folders),
-            local_sort: Cell::new(settings.local_sort),
-            local_snapshot: RefCell::new(None),
-            liked_sort: Cell::new(settings.liked_sort),
-            liked_snapshot: RefCell::new(None),
+            local: super::local::LocalState::new(settings.local_folders, settings.local_sort),
+            liked: super::liked::LikedState::new(settings.liked_sort),
             home_page: Cell::new(settings.home_page),
             account: RefCell::new(None),
             account_epoch: Cell::new(0),
@@ -526,6 +514,7 @@ impl Ui {
             content_stack,
             status_page,
             page_spinner,
+            loading_label,
             inline_spinner_box,
             inline_spinner,
             sub_header_row,
@@ -536,8 +525,6 @@ impl Ui {
             header_actions,
             tools,
             scroll,
-            results_clamp,
-            results,
             footer,
             location: RefCell::new((initial_page, 0)),
             history: RefCell::new(Vec::new()),

@@ -3,7 +3,11 @@
 use super::Ui;
 use crate::mpris;
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{
+    gdk,
+    gdk_pixbuf::{Colorspace, InterpType, Pixbuf, PixbufLoader, prelude::PixbufLoaderExt},
+    glib,
+};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -12,8 +16,8 @@ use std::{
 use tokio::sync::Semaphore;
 
 impl Ui {
-    pub fn artwork(&self, url: String, picture: &gtk::Picture) {
-        self.load_artwork(url, &[picture], None);
+    pub(super) fn artwork(&self, url: String, picture: &gtk::Picture, size: Size) {
+        self.load_artwork(url, &[picture], size, None);
     }
 
     pub fn player_artwork(
@@ -27,6 +31,7 @@ impl Ui {
         self.load_artwork(
             url,
             &[main_picture, mini_picture, sheet_picture],
+            Size::Player,
             Some((self, request)),
         );
     }
@@ -35,6 +40,7 @@ impl Ui {
         &self,
         url: String,
         pictures: &[&gtk::Picture],
+        size: Size,
         player_req: Option<(&Rc<Self>, u64)>,
     ) {
         for pic in pictures {
@@ -52,9 +58,9 @@ impl Ui {
             pictures: pictures.iter().map(|p| p.downgrade()).collect(),
             player: player_req.map(|(ui, id)| (Rc::downgrade(ui), id)),
         };
-        let key = (url, player_req.is_some());
+        let key = (url, size);
         // 桌面组件的文件可能已被磁盘缓存淘汰，重新读取以保证本地 URI 有效。
-        let hit = if key.1 {
+        let hit = if size == Size::Player {
             None
         } else {
             cache.ready.borrow_mut().get(&key).cloned()
@@ -75,7 +81,7 @@ impl Ui {
         let runtime = self.runtime.clone();
         glib::spawn_future_local(async move {
             // 为当前歌曲保留独立的下载名额，避免排在整页缩略图之后。
-            let slots = if key.1 {
+            let slots = if size == Size::Player {
                 &cache.player_slots
             } else {
                 &cache.slots
@@ -85,11 +91,16 @@ impl Ui {
                 cache.pending.borrow_mut().remove(&key);
                 return;
             }
-            let (url, player) = key.clone();
-            let cover = runtime.spawn(fetch(api, url, player)).await.ok().flatten();
+            let url = key.0.clone();
+            let cover = runtime.spawn(fetch(api, url, size)).await.ok().flatten();
             let targets = cache.pending.borrow_mut().remove(&key).unwrap_or_default();
-            if !player && let Some(value) = cover.as_ref() {
-                cache.ready.borrow_mut().insert(key, value.clone());
+            if size != Size::Player
+                && let Some(value) = cover.as_ref()
+            {
+                cache
+                    .ready
+                    .borrow_mut()
+                    .insert(key, value.clone(), texture_bytes(&value.0));
             }
             for target in targets {
                 target.display(cover.as_ref());
@@ -98,7 +109,22 @@ impl Ui {
     }
 }
 
-type Key = (String, bool);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Size {
+    Row,
+    Card,
+    Player,
+}
+impl Size {
+    fn edge(self) -> Option<i32> {
+        match self {
+            Self::Row => Some(96),
+            Self::Card => Some(384),
+            Self::Player => None,
+        }
+    }
+}
+type Key = (String, Size);
 type Cover = (gdk::Texture, Option<String>);
 
 pub(super) struct ArtworkCache {
@@ -111,7 +137,7 @@ pub(super) struct ArtworkCache {
 impl Default for ArtworkCache {
     fn default() -> Self {
         Self {
-            ready: RefCell::new(Lru(VecDeque::new())),
+            ready: RefCell::new(Lru::new()),
             pending: Default::default(),
             slots: Semaphore::new(5),
             player_slots: Semaphore::new(1),
@@ -119,22 +145,40 @@ impl Default for ArtworkCache {
     }
 }
 
-// 固定的小缓存，队首为最久未使用的封面。
-struct Lru<T>(VecDeque<(Key, T)>);
+const MAX_BYTES: usize = 48 * 1024 * 1024;
+const MAX_ITEMS: usize = 200;
+fn texture_bytes(texture: &gdk::Texture) -> usize {
+    texture.width() as usize * texture.height() as usize * 4
+}
+
+struct Lru<T> {
+    entries: VecDeque<(Key, T, usize)>,
+    bytes: usize,
+}
 
 impl<T> Lru<T> {
-    fn get(&mut self, key: &Key) -> Option<&T> {
-        let pos = self.0.iter().position(|(k, _)| k == key)?;
-        let entry = self.0.remove(pos)?;
-        self.0.push_back(entry);
-        self.0.back().map(|(_, value)| value)
-    }
-
-    fn insert(&mut self, key: Key, value: T) {
-        if self.0.len() >= 200 {
-            self.0.pop_front();
+    fn new() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            bytes: 0,
         }
-        self.0.push_back((key, value));
+    }
+    fn get(&mut self, key: &Key) -> Option<&T> {
+        let pos = self.entries.iter().position(|(k, _, _)| k == key)?;
+        let entry = self.entries.remove(pos)?;
+        self.entries.push_back(entry);
+        self.entries.back().map(|(_, value, _)| value)
+    }
+    fn insert(&mut self, key: Key, value: T, bytes: usize) {
+        if bytes > MAX_BYTES {
+            return;
+        }
+        while self.entries.len() >= MAX_ITEMS || self.bytes + bytes > MAX_BYTES {
+            let (_, _, cost) = self.entries.pop_front().unwrap();
+            self.bytes -= cost;
+        }
+        self.entries.push_back((key, value, bytes));
+        self.bytes += bytes;
     }
 }
 
@@ -170,31 +214,85 @@ impl Target {
     }
 }
 
-async fn fetch(api: crate::api::Api, url: String, player: bool) -> Option<Cover> {
-    if url.starts_with("file://") {
-        let local_uri = url.clone();
-        return tokio::task::spawn_blocking(move || {
-            let bytes = crate::local::read_file_uri_cover(&local_uri)?;
-            let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()?;
-            Some((texture, player.then_some(local_uri)))
-        })
-        .await
-        .ok()
-        .flatten();
-    }
+fn fit(w: i32, h: i32, edge: i32) -> (i32, i32) {
+    let scale = (f64::from(edge) / f64::from(w.max(h))).min(1.0);
+    let scaled = |v: i32| ((f64::from(v) * scale).round() as i32).max(1);
+    (scaled(w), scaled(h))
+}
 
-    let key = url.clone();
+// JPEG 在逆变换时先按 1/2、1/4 或 1/8 降采样，最后只缩放小图。
+fn scaled_jpeg(bytes: &[u8], edge: i32) -> Option<Pixbuf> {
+    let mut decoder = jpeg_decoder::Decoder::new(bytes);
+    decoder.set_max_decoding_buffer_size(16 * 1024 * 1024);
+    let (w, h) = decoder.scale(edge as u16, edge as u16).ok()?;
+    if decoder.info()?.pixel_format != jpeg_decoder::PixelFormat::RGB24 {
+        return None;
+    }
+    let pixels = glib::Bytes::from_owned(decoder.decode().ok()?);
+    Some(Pixbuf::from_bytes(
+        &pixels,
+        Colorspace::Rgb,
+        false,
+        8,
+        w.into(),
+        h.into(),
+        i32::from(w) * 3,
+    ))
+}
+
+fn decode(bytes: &glib::Bytes, size: Size) -> Option<gdk::Texture> {
+    let Some(edge) = size.edge() else {
+        return gdk::Texture::from_bytes(bytes).ok();
+    };
+    let pixbuf = if bytes.starts_with(&[0xff, 0xd8])
+        && let Some(pb) = scaled_jpeg(bytes, edge)
+    {
+        pb
+    } else if bytes.starts_with(b"\x89PNG") {
+        let loader = PixbufLoader::new();
+        loader.connect_size_prepared(move |loader, w, h| {
+            let (w, h) = fit(w, h, edge);
+            loader.set_size(w, h);
+        });
+        let write = loader.write_bytes(bytes);
+        loader.close().ok()?;
+        write.ok()?;
+        loader.pixbuf()?
+    } else {
+        let texture = gdk::Texture::from_bytes(bytes).ok()?;
+        if texture.width().max(texture.height()) <= edge {
+            return Some(texture);
+        }
+        gdk::pixbuf_get_from_texture(&texture)?
+    };
+    let (w, h) = fit(pixbuf.width(), pixbuf.height(), edge);
+    if (w, h) == (pixbuf.width(), pixbuf.height()) {
+        Some(gdk::Texture::for_pixbuf(&pixbuf))
+    } else {
+        Some(gdk::Texture::for_pixbuf(&pixbuf.scale_simple(
+            w,
+            h,
+            InterpType::Bilinear,
+        )?))
+    }
+}
+
+async fn fetch(api: crate::api::Api, url: String, size: Size) -> Option<Cover> {
+    let player = size == Size::Player;
+    let key = match size.edge() {
+        Some(edge) => format!("{url}#thumb-{edge}"),
+        None => url.clone(),
+    };
+    let cache_key = key.clone();
     let cached = tokio::task::spawn_blocking(move || {
-        let bytes = mpris::cached_bytes(&key, player)?;
+        let bytes = mpris::cached_bytes(&cache_key, player)?;
         let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()?;
-        Some((
-            texture,
-            if player {
-                mpris::cached_art_uri(&key)
-            } else {
-                None
-            },
-        ))
+        let uri = if player {
+            mpris::cached_art_uri(&cache_key)
+        } else {
+            None
+        };
+        Some((texture, uri))
     })
     .await
     .ok()
@@ -202,33 +300,30 @@ async fn fetch(api: crate::api::Api, url: String, player: bool) -> Option<Cover>
     if cached.is_some() {
         return cached;
     }
-
-    if url.starts_with(crate::local::EMBEDDED_ART_PREFIX) {
-        return tokio::task::spawn_blocking(move || {
-            let bytes = crate::local::extract_embedded_cover(&url)?;
-            let data = glib::Bytes::from_owned(bytes);
-            let texture = gdk::Texture::from_bytes(&data).ok()?;
-            let uri = if player {
-                mpris::cache_art_bytes(&url, &data)
-            } else {
-                mpris::cache_thumbnail(&url, &data);
-                None
-            };
-            Some((texture, uri))
-        })
-        .await
-        .ok()
-        .flatten();
-    }
-
-    let bytes = api.artwork(url.clone()).await?;
+    let file = url.starts_with("file://");
+    let embedded = url.starts_with(crate::local::EMBEDDED_ART_PREFIX);
+    let remote = if file || embedded {
+        None
+    } else {
+        Some(api.artwork(url.clone()).await?)
+    };
     tokio::task::spawn_blocking(move || {
-        let data = glib::Bytes::from_owned(bytes);
-        let texture = gdk::Texture::from_bytes(&data).ok()?;
-        let uri = if player {
-            mpris::cache_art_bytes(&url, &data)
+        let bytes = if file {
+            crate::local::read_file_uri_cover(url.split('#').next()?)?
+        } else if embedded {
+            crate::local::extract_embedded_cover(&url)?
         } else {
-            mpris::cache_thumbnail(&url, &data);
+            remote?
+        };
+        let data = glib::Bytes::from_owned(bytes);
+        let texture = decode(&data, size)?;
+        let uri = if player && file {
+            Some(url)
+        } else if player {
+            mpris::cache_art_bytes(&key, &data)
+        } else {
+            let thumb = texture.save_to_png_bytes();
+            mpris::cache_thumbnail(&key, &thumb);
             None
         };
         Some((texture, uri))
@@ -240,14 +335,75 @@ async fn fetch(api: crate::api::Api, url: String, player: bool) -> Option<Cover>
 
 #[test]
 fn recently_read_cover_survives_eviction() {
-    let mut cache = Lru(VecDeque::new());
-    let key = |i: usize| (i.to_string(), false);
+    let mut cache = Lru::new();
+    let key = |i: usize| (i.to_string(), Size::Row);
     for i in 0..200 {
-        cache.insert(key(i), i);
+        cache.insert(key(i), i, 1);
     }
     assert_eq!(cache.get(&key(0)), Some(&0));
-    cache.insert(key(200), 200);
+    cache.insert(key(200), 200, 1);
     assert_eq!(cache.get(&key(1)), None);
     assert_eq!(cache.get(&key(0)), Some(&0));
-    assert_eq!(cache.0.len(), 200);
+    assert_eq!(cache.entries.len(), 200);
+    cache.insert(key(201), 201, MAX_BYTES - 1);
+    assert_eq!(cache.bytes, MAX_BYTES);
+    assert_eq!(cache.entries.len(), 2);
+    assert_eq!(cache.get(&key(0)), Some(&0));
+    cache.insert(key(202), 202, MAX_BYTES + 1);
+    assert!(cache.get(&key(202)).is_none());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(w: i32, h: i32, format: &str) -> glib::Bytes {
+        let source = Pixbuf::new(Colorspace::Rgb, false, 8, w, h).unwrap();
+        source.fill(0x3570a0ff);
+        glib::Bytes::from_owned(source.save_to_bufferv(format, &[]).unwrap())
+    }
+
+    #[test]
+    fn thumbnails_preserve_ratio_and_never_enlarge_small_covers() {
+        for format in ["jpeg", "png"] {
+            let data = image(800, 400, format);
+            for (size, expected) in [
+                (Size::Row, (96, 48)),
+                (Size::Card, (384, 192)),
+                (Size::Player, (800, 400)),
+            ] {
+                let t = decode(&data, size).unwrap();
+                assert_eq!((t.width(), t.height()), expected);
+            }
+            let t = decode(&image(20, 40, format), Size::Card).unwrap();
+            assert_eq!((t.width(), t.height()), (20, 40));
+        }
+    }
+
+    #[test]
+    #[ignore = "release benchmark"]
+    fn perf_cover_decode() {
+        let data = image(2400, 2400, "jpeg");
+        assert_eq!(scaled_jpeg(&data, 96).unwrap().width(), 300);
+        for size in [Size::Player, Size::Card, Size::Row] {
+            let t = decode(&data, size).unwrap();
+            let duration = crate::benchmarks::median(|| decode(&data, size).unwrap());
+            if size != Size::Player {
+                let thumb = t.save_to_png_bytes();
+                let cached =
+                    crate::benchmarks::median(|| gdk::Texture::from_bytes(&thumb).unwrap());
+                let encode = crate::benchmarks::median(|| t.save_to_png_bytes());
+                eprintln!(
+                    "{}px thumbnail: encode={encode:?}, cached PNG decode={cached:?}",
+                    t.width()
+                );
+            }
+            eprintln!(
+                "JPEG 2400x2400 -> {}x{}: {duration:?}, {} estimated RGBA bytes",
+                t.width(),
+                t.height(),
+                texture_bytes(&t)
+            );
+        }
+    }
 }

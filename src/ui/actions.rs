@@ -175,11 +175,12 @@ impl Ui {
                     return;
                 };
                 let sort = crate::settings::LocalSort::parse(key);
-                if ui.local_sort() == sort {
+                if ui.local.sort() == sort {
                     return;
                 }
                 action.set_state(&sort.as_str().to_variant());
-                ui.set_local_sort(sort);
+                ui.local.set_sort(sort);
+                ui.save_settings();
                 ui.apply_local_filter(&ui.active_local_filter());
             }
         ));
@@ -193,11 +194,12 @@ impl Ui {
                     return;
                 };
                 let sort = crate::settings::LikedSort::parse(key);
-                if ui.liked_sort() == sort {
+                if ui.liked.sort() == sort {
                     return;
                 }
                 action.set_state(&sort.as_str().to_variant());
-                ui.set_liked_sort(sort);
+                ui.liked.set_sort(sort);
+                ui.save_settings();
                 if ui.location.borrow().0 == Page::Liked {
                     ui.apply_liked_sort();
                 }

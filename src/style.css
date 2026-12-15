@@ -25,16 +25,18 @@
   padding: 8px 18px 4px;
 }
 
-.content-results {
-  padding: 8px 18px 24px;
-}
-
 .content-footer-bar {
   padding: 8px 18px 12px;
 }
 
-.card-grid flowboxchild {
-  padding: 0;
+gridview.card-grid {
+  background: transparent;
+  padding: 8px 13px;
+}
+
+gridview.card-grid > child {
+  background: transparent;
+  padding: 5px;
 }
 
 button.media-card {

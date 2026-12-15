@@ -20,6 +20,13 @@ An unofficial third-party native Linux desktop player for QQ Music built with Ru
 | ![Lyrics view](data/screenshots/lyrics.png) | ![Official QQ quick login](data/screenshots/login.png) |
 | Full-window blurred album-art background with centered, highlighted synced lyrics. | Built-in official authorization window supporting one-click local QQ login or QR scan. |
 
+## Local music and playback recovery
+
+- Add music folders using the folder button in the local library. The app watches subdirectories while running and batches file updates by directory. Folder changes trigger a tree scan. You can rescan manually if monitoring is unavailable.
+- Use the track menu or player controls to favorite local music or add it to a playlist without a QQ account. Open local favorites or playlists from the view menu. Create, rename and delete playlists or edit their tracks without changing audio files.
+- Import UTF-8 M3U or M3U8 playlists with absolute paths, paths relative to the playlist, or local file URIs. Import preserves the first occurrence of each supported file and skips network URLs and missing files. Favorites and playlists store paths, so moved tracks need to be added again. Files outside the library folders are not monitored.
+- A normal exit saves the queue, current track, position and volume. Playback starts paused and resumes on Play for seekable sources. Online queues saved while signed in require the same account. The app stores `playback.json` and `collections.json` under `$XDG_DATA_HOME/echoplayer/`, normally `~/.local/share/echoplayer/`.
+
 ## Getting Started
 
 Requires Rust 1.92+, development packages for GTK 4.14+, libadwaita 1.5+, and WebKitGTK 6.0 (`webkitgtk-6.0`), along with GTK's GStreamer media backend, corresponding audio codec plugins, and a system Secret Service (such as GNOME Keyring). `pkg-config` is required to build. Targets Linux.
@@ -37,6 +44,9 @@ The application starts from `src/main.rs`. Entry points and shared state for eac
 | Window & Pages | `ui/window.rs` assembles the window; `actions.rs` binds actions; `navigation.rs` switches pages; `lists.rs` renders lists; `playlists.rs` manages the sidebar and playlist operations; `playlists/` handles management dialogs and adding tracks |
 | Pagination & Queue | `ui/pagination.rs` appends pages; `ui/queue_feed.rs` manages background prefetching, retry cursors, and continuous playback |
 | Search & Catalog | `catalog.rs` defines pages and data models, dispatching to search, discovery, recommendation, and library modules under `catalog/` |
+| Local Library | `local/library.rs` coordinates scans, `scan.rs` walks directories, `cache.rs` handles versioned metadata, `model.rs` defines tracks, and `group.rs` and `query.rs` handle grouping, filtering and sorting |
+| Local Pages | `ui/local.rs` loads pages, `ui/local/state.rs` manages folders, sorting and filters, `model.rs` provides rows on demand, and `folders.rs` manages the folder dialog |
+| Favorites | `catalog/library.rs` reads online favorites. `ui/liked.rs` manages session-specific snapshots, sorting, cancellation and favorite edits |
 | Login & API | `login/` handles the authorization window and QR interactions; `api/` handles sessions, transport, favorites, playlists, and media URLs |
 | Player | `player/playback.rs` orchestrates playback; `order.rs` determines track ordering; `media.rs` manages media lifecycle and seeking |
 | Audio Streaming | `stream/imp.rs` bridges to GIO; `buffer.rs` manages chunked caching; `worker.rs` handles HTTP prefetching and retries |
@@ -44,7 +54,9 @@ The application starts from `src/main.rs`. Entry points and shared state for eac
 | Desktop Controls | `player/desktop.rs` connects the player to MPRIS; `mpris.rs` registers the D-Bus service; `mpris/` handles metadata and cover caching |
 | Update Checker | `update.rs` displays update dialogs and banners; `update/release.rs` parses GitHub Releases and streams package downloads; `update/sha256.rs` verifies checksums |
 
-When adding a new page, start from `catalog::Page` and `catalog::load`, implement a loader for the data source returning `Content`. Different endpoints use page numbers or offsets; the loader computes `Content.next` and the UI passes it back directly. Playback order rules can be unit-tested independently in `player/order.rs`.
+When adding an online page, start from `catalog::Page` and `catalog::load`, implement a loader for the data source returning `Content`. Different endpoints use page numbers or offsets; the loader computes `Content.next` and the UI passes it back directly. Playback order rules can be unit-tested independently in `player/order.rs`.
+
+Local pages request an index through `LocalLibrary::start`. Browsing reuses the current scan. A manual refresh or folder change starts a new scan. Only the latest scan can replace the disk cache and deliver results. Leaving a local page clears its model and pending filter requests. Going back restores the query, sort order and scroll position from history.
 
 ### Local Checks
 
@@ -56,7 +68,18 @@ cargo test --locked
 
 Audio stream tests spin up a temporary HTTP server on loopback and require permission to bind a local port. In an environment with a GTK display, you can also run `cargo test --locked virtual_grid_recycles_rows -- --ignored` to test grid recycling, insertion/removal, and scrolling with 2,000 simulated tracks.
 
-The track list uses GTK `GridView` with 150×150 thumbnails, while the player uses 300×300 cover art. Lists and cards cache up to 200 textures in memory. Disk cache lives under `$XDG_CACHE_HOME/echoplayer` (default `~/.cache/echoplayer`), retaining up to 256 images in `thumbnails` and 24 in `mpris`. Images older than 7 days are re-downloaded on the next disk read.
+Track and card grids recycle widgets through GTK GridView. Row and card thumbnails are limited to 96 and 384 pixels on the long edge. The player loads larger artwork separately. The thumbnail LRU holds up to 200 textures with an estimated 48 MiB budget at four bytes per pixel. This excludes textures retained by widgets, player artwork and temporary decoding buffers. Disk caches under `$XDG_CACHE_HOME/echoplayer` (default `~/.cache/echoplayer`) retain up to 256 thumbnails and 24 MPRIS images for seven days.
+
+### Performance benchmarks
+
+```sh
+cargo test --locked --release perf_ -- --ignored --nocapture --test-threads=1
+cargo test --locked --release virtual_card_grid_recycles_and_appends -- --ignored --nocapture
+```
+
+The first command generates 10,000 and 50,000 tracks and compares cloning, filtering and sorting with indexed queries using a cached order. It checks that results and ordering match. Index construction, first and cached sorts, and 2400×2400 JPEG decoding are timed separately. Results are medians of nine samples. Queries exclude GTK rendering. The image benchmark uses a solid-color sample and measures full-size decoding, thumbnail generation, PNG encoding and cached PNG decoding separately, excluding disk I/O. Some system image codecs require D-Bus.
+
+The second command requires a GTK display. It reports a single model and grid mount time for 5,000 cards before painting, counts instantiated children, and checks activation after appending and scrolling. Compare results on the same machine.
 
 ## Packaging & Release
 

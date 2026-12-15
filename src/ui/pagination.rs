@@ -137,12 +137,19 @@ impl Ui {
                         ui.player.append_queue_tracks(qid, &content.tracks);
                     }
                     if !content.cards.is_empty()
-                        && let Some(grid) = ui.card_grid.borrow().as_ref()
+                        && let Some(grid) = ui
+                            .card_grid
+                            .borrow()
+                            .as_ref()
+                            .and_then(|m| m.downcast_ref::<gtk::gio::ListStore>())
                     {
-                        ui.append_cards(grid, content.cards);
+                        super::lists::append_cards(grid, content.cards);
                     }
                     if added_tracks {
-                        let model = ui.track_list.borrow().as_ref().map(|v| v.model.clone());
+                        let model =
+                            ui.track_list.borrow().as_ref().and_then(|v| {
+                                v.model.clone().downcast::<gtk::gio::ListStore>().ok()
+                            });
                         if let Some(model) = model {
                             super::lists::append_tracks(&model, content.tracks);
                         } else {

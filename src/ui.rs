@@ -3,6 +3,7 @@
 mod account;
 mod actions;
 mod artwork;
+mod liked;
 mod lists;
 mod local;
 mod navigation;
@@ -24,10 +25,9 @@ use gtk::{gdk, gio};
 
 use crate::{
     api::{Api, Error, Result},
-    catalog::{self, Content, LocalTab, Page},
-    local::{LocalLibrary, LocalPageSnapshot, group_cards, group_tracks, sort_tracks},
+    catalog::{self, Content, Page},
     player::Player,
-    settings::{HomePage, LikedSort, LocalSort, PlayMode, Settings, WindowSize},
+    settings::{HomePage, PlayMode, Settings, WindowSize},
     theme::CoverTheme,
 };
 
@@ -39,6 +39,7 @@ const MAX_AUTO_PAGES: usize = 20;
 const QUEUE_PREFETCH_THRESHOLD: usize = 3;
 
 type Location = (Page, u64);
+type PageRequest = std::pin::Pin<Box<dyn Future<Output = Result<Content>>>>;
 
 struct QueueFeed {
     queue_id: u64,
@@ -57,14 +58,8 @@ pub struct Account {
 
 struct TrackListView {
     page: Page,
-    model: gio::ListStore,
+    model: gio::ListModel,
     queue_id: Cell<Option<u64>>,
-}
-
-pub(super) struct LikedSnapshot {
-    pub(super) account_epoch: u64,
-    pub(super) tracks: Vec<crate::catalog::Track>,
-    pub(super) partial: bool,
 }
 
 pub struct Ui {
@@ -77,12 +72,8 @@ pub struct Ui {
     auto_check_updates: Cell<bool>,
     remember_window_size: Cell<bool>,
     window_size: Cell<WindowSize>,
-    pub local_library: LocalLibrary,
-    local_folders: RefCell<Vec<String>>,
-    local_sort: Cell<LocalSort>,
-    local_snapshot: RefCell<Option<LocalPageSnapshot>>,
-    liked_sort: Cell<LikedSort>,
-    liked_snapshot: RefCell<Option<LikedSnapshot>>,
+    local: local::LocalState,
+    liked: liked::LikedState,
     home_page: Cell<HomePage>,
     pub account: RefCell<Option<Account>>,
     account_epoch: Cell<u64>,
@@ -123,6 +114,7 @@ pub struct Ui {
     content_stack: gtk::Stack,
     status_page: adw::StatusPage,
     page_spinner: gtk::Spinner,
+    loading_label: gtk::Label,
     inline_spinner_box: gtk::Box,
     inline_spinner: gtk::Spinner,
     sub_header_row: gtk::Box,
@@ -133,14 +125,12 @@ pub struct Ui {
     header_actions: gtk::Box,
     tools: gtk::Box,
     scroll: gtk::ScrolledWindow,
-    results_clamp: adw::Clamp,
-    results: gtk::Box,
     footer: gtk::Box,
     location: RefCell<Location>,
-    history: RefCell<Vec<Location>>,
+    history: RefCell<Vec<navigation::HistoryEntry>>,
     view_request: Cell<u64>,
     track_list: RefCell<Option<TrackListView>>,
-    card_grid: RefCell<Option<gtk::FlowBox>>,
+    card_grid: RefCell<Option<gio::ListModel>>,
     next_cursor: Cell<Option<u64>>,
     loading_more: Cell<bool>,
     loaded_pages: Cell<usize>,
@@ -184,104 +174,19 @@ impl Ui {
     }
 
     /// 启动请求时复制当前凭据。调用方在结果返回后检查页面、队列或账号是否仍然匹配。
-    fn request_page(
-        &self,
-        page: Page,
-        cursor: u64,
-    ) -> impl Future<Output = Result<Content>> + use<> {
-        if page.is_local() {
-            let library = self.local_library.clone();
-            let folders = self.local_folders();
-            let sort = self.local_sort();
-            let task = self.runtime.spawn_blocking(move || {
-                let mut tracks = library.ensure_loaded(&folders, false);
-                let mut content = Content::default();
-                match page {
-                    Page::Local {
-                        tab: LocalTab::Tracks,
-                    } => {
-                        sort_tracks(&mut tracks, sort, false);
-                        content.tracks = tracks
-                            .iter()
-                            .map(crate::local::LocalTrack::to_track)
-                            .collect();
-                    }
-                    Page::Local { tab } => {
-                        content.cards = group_cards(&tracks, tab);
-                    }
-                    Page::LocalGroup { tab, key, .. } => {
-                        let matched = group_tracks(&tracks, tab, &key, sort);
-                        content.tracks = matched
-                            .iter()
-                            .map(crate::local::LocalTrack::to_track)
-                            .collect();
-                    }
-                    _ => {}
-                }
-                Ok(content)
-            });
-            return futures_box(async move {
-                task.await
-                    .unwrap_or_else(|_| Err(Error::new("本地乐库读取已中断")))
-            });
-        }
-        if page == Page::Liked && cursor == 0 {
-            let epoch = self.account_epoch();
-            if let Some(snapshot) = self
-                .liked_snapshot
-                .borrow()
-                .as_ref()
-                .filter(|s| s.account_epoch == epoch)
-            {
-                let content = Content {
-                    tracks: snapshot.tracks.clone(),
-                    cards: Vec::new(),
-                    next: None,
-                    partial: snapshot.partial,
-                };
-                return futures_box(async move { Ok(content) });
-            }
-            if self.liked_sort() != LikedSort::Default {
-                let api = self.api.clone();
-                let credential = self.credential();
-                let fut = self.run_request(async move {
-                    catalog::load_all_liked(&api, credential.as_ref()).await
-                });
-                return futures_box(fut);
-            }
+    fn request_page(self: &Rc<Self>, page: Page, cursor: u64) -> PageRequest {
+        if page == Page::Liked
+            && cursor == 0
+            && let Some(task) = self.request_liked()
+        {
+            return task;
         }
         let api = self.api.clone();
         let credential = self.credential();
         let fut = self.run_request(async move {
             catalog::load(&api, &page, cursor, credential.as_ref()).await
         });
-        futures_box(fut)
-    }
-
-    pub fn local_folders(&self) -> Vec<String> {
-        self.local_folders.borrow().clone()
-    }
-
-    pub fn local_folders_count(&self) -> usize {
-        self.local_folders.borrow().len()
-    }
-
-    pub fn local_sort(&self) -> LocalSort {
-        self.local_sort.get()
-    }
-
-    pub fn set_local_sort(&self, sort: LocalSort) {
-        self.local_sort.set(sort);
-        self.save_settings();
-    }
-
-    pub fn liked_sort(&self) -> LikedSort {
-        self.liked_sort.get()
-    }
-
-    pub fn set_liked_sort(&self, sort: LikedSort) {
-        self.liked_sort.set(sort);
-        self.save_settings();
+        Box::pin(fut)
     }
 
     pub fn home_page(&self) -> HomePage {
@@ -315,9 +220,9 @@ impl Ui {
             remember_window_size: self.remember_window_size.get(),
             window_size: self.window_size.get(),
             play_mode: self.player.play_mode(),
-            local_folders: self.local_folders.borrow().clone(),
-            local_sort: self.local_sort.get(),
-            liked_sort: self.liked_sort.get(),
+            local_folders: self.local.folders(),
+            local_sort: self.local.sort(),
+            liked_sort: self.liked.sort(),
             home_page: self.home_page.get(),
         }
         .save();
@@ -434,12 +339,6 @@ impl Ui {
             self.toast.replace(Some(toast));
         }
     }
-}
-
-fn futures_box<T>(
-    fut: impl Future<Output = T> + 'static,
-) -> std::pin::Pin<Box<dyn Future<Output = T> + 'static>> {
-    Box::pin(fut)
 }
 
 struct SidebarAccountButton {

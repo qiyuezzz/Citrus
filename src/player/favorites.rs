@@ -9,18 +9,22 @@ use std::rc::Rc;
 impl Player {
     pub(super) fn set_heart(&self, state: HeartState) {
         self.like.set(state);
-        let sensitive = matches!(state, HeartState::Ready(_));
+        let sensitive = matches!(state, HeartState::Ready(_) | HeartState::LocalTrack(_));
         let action = match state {
             HeartState::Ready(true) => "移出收藏列表",
             HeartState::Ready(false) => "加入收藏列表",
             HeartState::Loading => "正在同步红心状态…",
-            HeartState::LocalTrack => "本地歌曲不支持收藏到 QQ 音乐",
+            HeartState::LocalTrack(true) => "移出本地收藏",
+            HeartState::LocalTrack(false) => "加入本地收藏",
             HeartState::LoggedOut => "登录后可操作红心",
         };
         for btn in [&self.heart, &self.mini_heart, &self.sheet_heart] {
             btn.set_sensitive(sensitive);
             btn.remove_css_class("liked");
-            if state == HeartState::Ready(true) {
+            if matches!(
+                state,
+                HeartState::Ready(true) | HeartState::LocalTrack(true)
+            ) {
                 btn.add_css_class("liked");
                 btn.set_icon_name("starred-symbolic");
             } else {
@@ -29,9 +33,9 @@ impl Player {
             btn.set_tooltip_text(Some(action));
             btn.update_property(&[gtk::accessible::Property::Label(action)]);
         }
-        let can_add_playlist = !matches!(state, HeartState::LoggedOut | HeartState::LocalTrack);
+        let can_add_playlist = !matches!(state, HeartState::LoggedOut);
         let playlist_tip = match state {
-            HeartState::LocalTrack => "本地歌曲不支持添加到 QQ 音乐歌单",
+            HeartState::LocalTrack(_) => "添加到本地歌单",
             HeartState::LoggedOut => "登录后可添加到歌单",
             HeartState::Loading | HeartState::Ready(_) => "添加到歌单",
         };
@@ -53,8 +57,8 @@ impl Ui {
             player.set_heart(HeartState::LoggedOut);
             return;
         };
-        if track.is_local() {
-            player.set_heart(HeartState::LocalTrack);
+        if let Some(path) = track.local_path {
+            player.set_heart(HeartState::LocalTrack(self.is_local_favorite(&path)));
             return;
         }
         let Some(credential) = self.credential() else {
@@ -86,6 +90,10 @@ impl Ui {
 
     pub(super) fn toggle_liked(self: &Rc<Self>) {
         let player = &self.player;
+        if let Some(path) = player.track().and_then(|t| t.local_path) {
+            self.toggle_local_favorite(path);
+            return;
+        }
         let (Some(credential), Some(track), HeartState::Ready(liked)) =
             (self.credential(), player.track(), player.like.get())
         else {

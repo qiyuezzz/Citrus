@@ -1,31 +1,39 @@
-//! 本地乐库工具栏、实时筛选、排序菜单、空状态引导与扫描目录管理弹窗。
+//! 本地页面的加载、筛选与扫描结果展示。
+mod collections;
+mod folders;
+mod model;
+mod state;
+mod watch;
+pub(super) use model::LocalModel;
+pub(super) use state::LocalState;
 
-use std::{path::PathBuf, rc::Rc};
-
+use super::Ui;
+use crate::{
+    catalog::{LocalTab, Page},
+    local::{LocalPageSnapshot, ScanMode},
+};
 use adw::prelude::*;
 use gtk::glib;
-
-use crate::{
-    catalog::{Content, LocalTab, Page},
-    local::{
-        LocalPageSnapshot, LocalTrack, filter_cards, filter_local_tracks, shorten_home_path,
-        sort_tracks,
-    },
-};
-
-use super::{Ui, clear, clear_list, column, icon_button, label};
+use std::{rc::Rc, sync::Arc};
 
 impl Ui {
+    pub fn local_folders_count(&self) -> usize {
+        self.local.count()
+    }
+
     pub(super) fn setup_local_tools(self: &Rc<Self>, page: &Page) {
         let show_sort = matches!(
             page,
             Page::Local {
-                tab: LocalTab::Tracks
-            } | Page::LocalGroup { .. }
+                tab: LocalTab::Tracks | LocalTab::Favorites
+            } | Page::LocalGroup {
+                tab: LocalTab::Albums | LocalTab::Artists | LocalTab::Folders,
+                ..
+            }
         );
         if show_sort {
             self.local_sort_action
-                .set_state(&self.local_sort().as_str().to_variant());
+                .set_state(&self.local.sort().as_str().to_variant());
             let sort_btn = super::header_radio_menu_button(
                 "view-sort-ascending-symbolic",
                 "排序方式",
@@ -44,6 +52,7 @@ impl Ui {
             self.header_actions.append(&view_btn);
         }
 
+        self.setup_collection_tools(page);
         let manage_btn = gtk::Button::builder()
             .icon_name("folder-symbolic")
             .tooltip_text("管理本地音乐文件夹")
@@ -61,31 +70,55 @@ impl Ui {
         self.header_actions.set_visible(true);
     }
 
-    pub(super) fn update_local_snapshot(&self, page: &Page, content: &Content) {
-        let all = self.local_library.snapshot_tracks();
-        match page {
-            Page::Local {
-                tab: LocalTab::Tracks,
-            } => {
-                self.local_snapshot.replace(Some(LocalPageSnapshot::Tracks {
-                    tracks: all,
-                    album_order: false,
-                }));
+    pub(super) fn load_local_page(self: &Rc<Self>, page: Page, request: u64, scroll: f64) {
+        let initial = self.active_local_filter();
+        let collections = self.local.collections.snapshot();
+        let task = self.local.library.start(
+            &self.runtime,
+            self.local.folders(),
+            ScanMode::Reuse,
+            move |index| {
+                (
+                    index.directories.clone(),
+                    Arc::new(LocalPageSnapshot::with_collections(
+                        index,
+                        &page,
+                        &collections,
+                    )),
+                )
+            },
+        );
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Some(result) = task.await else { return };
+            let Some(ui) = weak.upgrade().filter(|ui| ui.view_request.get() == request) else {
+                return;
+            };
+            let Ok((dirs, page)) = result else {
+                ui.local_error();
+                return;
+            };
+            ui.local.watch.sync(&ui, dirs);
+            if page.is_empty() {
+                ui.busy(false, false);
+                ui.render_local_empty_state();
+                return;
             }
-            Page::Local { .. } => {
-                self.local_snapshot.replace(Some(LocalPageSnapshot::Cards {
-                    cards: content.cards.clone(),
-                }));
-            }
-            Page::LocalGroup { tab, key, .. } => {
-                let tracks = crate::local::group_tracks(&all, *tab, key, self.local_sort());
-                self.local_snapshot.replace(Some(LocalPageSnapshot::Tracks {
-                    tracks,
-                    album_order: *tab == LocalTab::Albums,
-                }));
-            }
-            _ => {}
-        }
+            ui.local.attach(LocalModel::new(page));
+            let query = ui.active_local_filter();
+            ui.filter_local(&query, if initial == query { scroll } else { 0.0 });
+        });
+    }
+
+    fn local_error(&self) {
+        self.busy(false, false);
+        self.local.retry_filter();
+        self.show_status(
+            "dialog-error-symbolic",
+            "本地乐库读取中断",
+            "请刷新后重试。",
+            None::<&gtk::Widget>,
+        );
     }
 
     pub(super) fn active_local_filter(&self) -> String {
@@ -97,63 +130,95 @@ impl Ui {
     }
 
     pub(super) fn apply_local_filter(self: &Rc<Self>, query: &str) {
-        let Some(snapshot) = self.local_snapshot.borrow().clone() else {
-            return;
-        };
-        let trimmed = query.trim();
-
-        match snapshot {
-            LocalPageSnapshot::Tracks {
-                tracks,
-                album_order,
-            } => {
-                let mut filtered = filter_local_tracks(&tracks, trimmed);
-                sort_tracks(&mut filtered, self.local_sort(), album_order);
-
-                if filtered.is_empty() {
-                    self.track_list.replace(None);
-                    self.card_grid.replace(None);
-                    clear(&self.results);
-                    if self.results_clamp.parent().is_none() {
-                        self.scroll.set_child(Some(&self.results_clamp));
-                    }
-                    let empty = adw::StatusPage::builder()
-                        .icon_name("edit-find-symbolic")
-                        .title("没有匹配的本地歌曲")
-                        .description("试试其他关键词，或清空筛选条件。")
-                        .build();
-                    empty.add_css_class("compact");
-                    self.results.append(&empty);
-                } else {
-                    clear(&self.results);
-                    self.tracks(filtered.iter().map(LocalTrack::to_track).collect());
-                }
-            }
-            LocalPageSnapshot::Cards { cards } => {
-                let filtered = filter_cards(&cards, trimmed);
-
-                self.track_list.replace(None);
-                self.card_grid.replace(None);
-                clear(&self.results);
-                if self.results_clamp.parent().is_none() {
-                    self.scroll.set_child(Some(&self.results_clamp));
-                }
-                if filtered.is_empty() {
-                    let empty = adw::StatusPage::builder()
-                        .icon_name("edit-find-symbolic")
-                        .title("没有匹配的本地项目")
-                        .description("试试其他关键词，或清空筛选条件。")
-                        .build();
-                    empty.add_css_class("compact");
-                    self.results.append(&empty);
-                } else {
-                    self.cards(filtered, &self.results);
-                }
-            }
-        }
+        self.filter_local(query, 0.0);
     }
 
-    pub(super) fn render_local_empty_state(self: &Rc<Self>, _page: &Page) {
+    fn filter_local(self: &Rc<Self>, query: &str, scroll: f64) {
+        let Some(model) = self.local.model() else {
+            return;
+        };
+        let Some(serial) = self.local.begin_filter(query) else {
+            return;
+        };
+        let request = self.view_request.get();
+        let query = query.to_owned();
+        let sort = self.local.sort();
+        let page = model.page().clone();
+        let task = self
+            .runtime
+            .spawn_blocking(move || page.query(&query, sort));
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = task.await;
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.view_request.get() != request || ui.local.serial() != serial {
+                return;
+            }
+            let Ok(rows) = result else {
+                ui.local_error();
+                return;
+            };
+            ui.busy(false, false);
+            model.replace_rows(rows);
+            if model.n_items() == 0 {
+                let title = if model.page().is_cards() {
+                    "没有匹配的本地项目"
+                } else {
+                    "没有匹配的本地歌曲"
+                };
+                ui.show_status(
+                    "edit-find-symbolic",
+                    title,
+                    "试试其他关键词，或清空筛选条件。",
+                    None::<&gtk::Widget>,
+                );
+                return;
+            }
+            if model.page().is_cards() {
+                if ui.card_grid.borrow().is_none() {
+                    ui.mount_cards(model.upcast());
+                }
+            } else if ui.track_list.borrow().is_none() {
+                ui.mount_tracks(model.upcast());
+            }
+            ui.content_stack.set_visible_child_name("content");
+            ui.scroll.vadjustment().set_value(0.0);
+            ui.restore_scroll(request, scroll);
+        });
+    }
+
+    fn render_local_empty_state(self: &Rc<Self>) {
+        let empty = match self.location.borrow().0 {
+            Page::Local {
+                tab: LocalTab::Favorites,
+            } => Some((
+                "暂无本地收藏",
+                "播放本地歌曲时点击星标，或通过歌曲菜单加入收藏。",
+            )),
+            Page::Local {
+                tab: LocalTab::Playlists,
+            } => Some((
+                "暂无本地歌单",
+                "点击标题栏的加号新建歌单，或导入 M3U / M3U8。",
+            )),
+            Page::LocalGroup {
+                tab: LocalTab::Playlists,
+                ..
+            } => Some((
+                "此歌单暂无可播放歌曲",
+                "通过歌曲菜单添加本地歌曲，或检查文件是否已移动。",
+            )),
+            _ => None,
+        };
+        if let Some((title, description)) = empty {
+            self.show_status(
+                "folder-music-symbolic",
+                title,
+                description,
+                None::<&gtk::Widget>,
+            );
+            return;
+        }
         if self.local_folders_count() == 0 {
             let add_btn = gtk::Button::with_label("添加本地文件夹");
             add_btn.add_css_class("pill");
@@ -207,297 +272,48 @@ impl Ui {
     }
 
     pub fn rescan_local_library(self: &Rc<Self>) {
-        let library = self.local_library.clone();
-        let folders = self.local_folders();
-        let task = self
-            .runtime
-            .spawn_blocking(move || library.ensure_loaded(&folders, true).len());
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let Ok(count) = task.await else { return };
-            let Some(ui) = weak.upgrade() else { return };
-            ui.report(&format!("扫描完成，共 {count} 首本地歌曲"));
-            if ui.location.borrow().0.is_local() {
-                ui.reload();
-            }
-        });
+        self.rescan_local(None);
     }
 
-    pub fn show_local_folders_dialog(self: &Rc<Self>) {
-        let dialog = adw::Dialog::builder()
-            .title("本地音乐文件夹")
-            .follows_content_size(true)
-            .build();
+    fn rescan_local(self: &Rc<Self>, dialog: Option<folders::FolderList>) {
+        self.scan_local(ScanMode::Refresh, dialog, true);
+    }
 
-        let add_btn = icon_button("list-add-symbolic", "添加文件夹");
-        let rescan_btn = icon_button("view-refresh-symbolic", "立即重新扫描");
-        let header = adw::HeaderBar::new();
-        header.pack_start(&add_btn);
-        header.pack_end(&rescan_btn);
-
-        let hint = label(
-            "应用会自动递归扫描以下目录中的本地音频、封面与同目录 .lrc 歌词。",
-            "dim-label",
-        );
-        hint.add_css_class("local-folders-header");
-        hint.set_wrap(true);
-        hint.set_ellipsize(gtk::pango::EllipsizeMode::None);
-
-        let list = gtk::ListBox::new();
-        list.add_css_class("boxed-list");
-        list.set_selection_mode(gtk::SelectionMode::None);
-        list.set_valign(gtk::Align::Start);
-        list.set_hexpand(true);
-        let list_wrap = column(0);
-        list_wrap.add_css_class("local-folders-list-wrap");
-        list_wrap.append(&list);
-
-        let empty_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        empty_actions.set_halign(gtk::Align::Center);
-        let empty_add_btn = gtk::Button::with_label("选择文件夹");
-        empty_add_btn.add_css_class("pill");
-        empty_add_btn.add_css_class("suggested-action");
-        empty_actions.append(&empty_add_btn);
-
-        let stack = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .transition_duration(150)
-            .hhomogeneous(false)
-            .vhomogeneous(false)
-            .build();
-
-        let list_scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(320)
-            .hexpand(true)
-            .child(&list_wrap)
-            .build();
-
-        let empty_status = adw::StatusPage::builder()
-            .icon_name("folder-music-symbolic")
-            .title("暂无扫描目录")
-            .description("点击左上角「+」或下方按钮添加本地音乐目录。")
-            .child(&empty_actions)
-            .build();
-        empty_status.add_css_class("compact");
-        empty_status.add_css_class("local-folders-state");
-
-        stack.add_named(&list_scroll, Some("list"));
-        stack.add_named(&empty_status, Some("empty"));
-
-        let summary_label = label("", "caption");
-        summary_label.add_css_class("dim-label");
-        summary_label.add_css_class("local-folders-footer");
-        summary_label.set_halign(gtk::Align::Center);
-
-        let body = column(8);
-        body.add_css_class("local-folders-body");
-        body.append(&hint);
-        body.append(&stack);
-        body.append(&summary_label);
-
-        let clamp = adw::Clamp::builder()
-            .maximum_size(460)
-            .tightening_threshold(380)
-            .width_request(380)
-            .child(&body)
-            .build();
-
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&clamp));
-        dialog.set_child(Some(&toolbar));
-
-        let rebuild_list = Rc::new(std::cell::RefCell::new(None::<Rc<dyn Fn()>>));
-        let rebuild_impl: Rc<dyn Fn()> = {
-            let ui_weak = Rc::downgrade(self);
-            let list_weak = list.downgrade();
-            let stack_weak = stack.downgrade();
-            let summary_weak = summary_label.downgrade();
-            let self_weak = Rc::downgrade(&rebuild_list);
-            Rc::new(move || {
-                let (Some(ui), Some(list), Some(stack), Some(summary)) = (
-                    ui_weak.upgrade(),
-                    list_weak.upgrade(),
-                    stack_weak.upgrade(),
-                    summary_weak.upgrade(),
-                ) else {
-                    return;
-                };
-                clear_list(&list);
-                let folders = ui.local_folders();
-                if folders.is_empty() {
-                    stack.set_visible_child_name("empty");
-                    summary.set_text("尚未配置本地扫描目录");
-                    return;
-                }
-                stack.set_visible_child_name("list");
-                let count = ui.local_library.cached_track_count();
-                summary.set_text(&format!(
-                    "已配置 {} 个目录 · 当前缓存 {} 首歌曲",
-                    folders.len(),
-                    count
-                ));
-                for folder in folders {
-                    let path = PathBuf::from(&folder);
-                    let title_text = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .filter(|s| !s.is_empty())
-                        .map(ToOwned::to_owned)
-                        .unwrap_or_else(|| shorten_home_path(&path));
-                    let missing = !path.is_dir();
-                    let subtitle_text = if missing {
-                        format!("{}（目录不存在）", shorten_home_path(&path))
-                    } else {
-                        shorten_home_path(&path)
-                    };
-                    let row = adw::ActionRow::builder()
-                        .title(&title_text)
-                        .subtitle(&subtitle_text)
-                        .use_markup(false)
-                        .build();
-                    let icon = gtk::Image::from_icon_name(if missing {
-                        "dialog-warning-symbolic"
-                    } else {
-                        "folder-music-symbolic"
-                    });
-                    if missing {
-                        icon.add_css_class("warning");
-                    }
-                    row.add_prefix(&icon);
-
-                    let remove_btn = icon_button("user-trash-symbolic", "移除目录");
-                    remove_btn.add_css_class("flat");
-                    remove_btn.add_css_class("circular");
-                    remove_btn.set_valign(gtk::Align::Center);
-                    let folder_to_remove = folder.clone();
-                    let ui_inner = Rc::downgrade(&ui);
-                    let self_inner = self_weak.clone();
-                    remove_btn.connect_clicked(move |_| {
-                        let Some(ui) = ui_inner.upgrade() else { return };
-                        let Some(rebuild) =
-                            self_inner.upgrade().and_then(|slot| slot.borrow().clone())
-                        else {
-                            return;
-                        };
-                        {
-                            let mut folders = ui.local_folders.borrow_mut();
-                            folders.retain(|f| f != &folder_to_remove);
-                        }
-                        ui.save_settings();
-                        rebuild();
-                        ui.rescan_local_and_refresh_dialog(rebuild);
-                    });
-                    row.add_suffix(&remove_btn);
-                    list.append(&row);
-                }
-            })
-        };
-        rebuild_list.replace(Some(rebuild_impl.clone()));
-
-        let add_folder_and_scan = {
-            let ui_weak = Rc::downgrade(self);
-            let rebuild = rebuild_impl.clone();
-            Rc::new(move |folder_str: String| {
-                let Some(ui) = ui_weak.upgrade() else { return };
-                let added = {
-                    let mut folders = ui.local_folders.borrow_mut();
-                    if folders.contains(&folder_str) {
-                        false
-                    } else {
-                        folders.push(folder_str);
-                        true
-                    }
-                };
-                if !added {
-                    ui.report("该目录已在本地乐库列表中");
-                    return;
-                }
-                ui.save_settings();
-                rebuild();
-                ui.rescan_local_and_refresh_dialog(rebuild.clone());
-            })
-        };
-
-        let pick_folder: Rc<dyn Fn()> = {
-            let ui_weak = Rc::downgrade(self);
-            let add_fn = add_folder_and_scan.clone();
-            Rc::new(move || {
-                let Some(ui) = ui_weak.upgrade() else { return };
-                let chooser = gtk::FileDialog::builder()
-                    .title("选择本地音乐文件夹")
-                    .modal(true)
-                    .build();
-                if let Some(music_dir) = default_music_dir() {
-                    chooser.set_initial_folder(Some(&gtk::gio::File::for_path(music_dir)));
-                }
-                let window = ui.window.clone();
-                let add_fn = add_fn.clone();
-                glib::spawn_future_local(async move {
-                    let Ok(file) = chooser.select_folder_future(Some(&window)).await else {
-                        return;
-                    };
-                    if let Some(path) = file.path() {
-                        add_fn(path.to_string_lossy().into_owned());
-                    }
-                });
-            })
-        };
-
-        let pick_for_header = pick_folder.clone();
-        add_btn.connect_clicked(move |_| pick_for_header());
-
-        let pick_for_empty = pick_folder.clone();
-        empty_add_btn.connect_clicked(move |_| pick_for_empty());
-
-        if let Some(music_dir) = default_music_dir() {
-            let quick_path = music_dir.to_string_lossy().into_owned();
-            let add_quick = add_folder_and_scan.clone();
-            let quick_btn = gtk::Button::with_label("添加「音乐」目录");
-            quick_btn.add_css_class("pill");
-            quick_btn.connect_clicked(move |_| add_quick(quick_path.clone()));
-            empty_actions.append(&quick_btn);
+    fn scan_local(
+        self: &Rc<Self>,
+        mode: ScanMode,
+        dialog: Option<folders::FolderList>,
+        manual: bool,
+    ) {
+        let task = self
+            .local
+            .library
+            .start(&self.runtime, self.local.folders(), mode, |index| {
+                (index.len(), index.directories.clone())
+            });
+        // 当前页面可能仍在等上一批扫描，先废弃它的渲染回调。
+        if self.location.borrow().0.is_local() {
+            self.view_request.set(self.view_request.get() + 1);
         }
-
-        let rebuild_for_rescan = rebuild_impl.clone();
-        rescan_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to = ui)]
-            self,
-            move |_| {
-                ui.rescan_local_and_refresh_dialog(rebuild_for_rescan.clone());
-            }
-        ));
-
-        let rebuild_slot_for_close = rebuild_list.clone();
-        dialog.connect_closed(move |_| {
-            rebuild_slot_for_close.borrow_mut().take();
-        });
-
-        rebuild_impl();
-        dialog.present(Some(&self.window));
-    }
-
-    fn rescan_local_and_refresh_dialog(self: &Rc<Self>, on_done: Rc<dyn Fn()>) {
-        let library = self.local_library.clone();
-        let folders = self.local_folders();
-        let task = self
-            .runtime
-            .spawn_blocking(move || library.ensure_loaded(&folders, true).len());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let Ok(count) = task.await else { return };
+            let Some(result) = task.await else { return };
             let Some(ui) = weak.upgrade() else { return };
-            on_done();
-            ui.report(&format!("扫描完成，共 {count} 首本地歌曲"));
+            if let Some(view) = dialog {
+                view.refresh(&ui);
+            }
+            match result {
+                Ok((count, dirs)) => {
+                    ui.local.watch.sync(&ui, dirs);
+                    if manual {
+                        ui.report(&format!("扫描完成，共 {count} 首本地歌曲"));
+                    }
+                }
+                Err(_) => ui.report("本地乐库扫描中断，请重试。"),
+            }
             if ui.location.borrow().0.is_local() {
                 ui.reload();
             }
         });
     }
-}
-
-fn default_music_dir() -> Option<PathBuf> {
-    glib::user_special_dir(glib::UserDirectory::Music).filter(|p| p.is_dir())
 }

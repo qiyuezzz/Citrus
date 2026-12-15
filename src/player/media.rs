@@ -59,7 +59,7 @@ impl Player {
         self.media_id.set(id);
 
         if let Some(ui) = self.ui_ref.borrow().as_ref().and_then(Weak::upgrade) {
-            for property in ["timestamp", "duration", "seekable", "seeking"] {
+            for property in ["timestamp", "duration", "seekable", "seeking", "prepared"] {
                 media.connect_notify_local(
                     Some(property),
                     glib::clone!(
@@ -67,6 +67,7 @@ impl Player {
                         ui,
                         move |_, _| {
                             if ui.player.media_id.get() == id {
+                                ui.player.seek_restored();
                                 ui.player.sync_time();
                             }
                         }
@@ -131,6 +132,7 @@ impl Player {
         self.audio_stream.replace(stream);
         self.loaded.set(true);
         media.set_volume(self.volume.value());
+        self.seek_restored();
         media.play();
         self.sync_mpris();
     }

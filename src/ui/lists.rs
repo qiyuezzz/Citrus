@@ -8,41 +8,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 impl Ui {
-    pub fn sync_liked_page_track(self: &Rc<Self>, track: &Track, liked: bool) {
-        self.invalidate_queue_scan(None);
-        let epoch = self.account_epoch();
-        let has_snapshot = {
-            let mut slot = self.liked_snapshot.borrow_mut();
-            if let Some(snapshot) = slot.as_mut().filter(|s| s.account_epoch == epoch) {
-                if liked {
-                    if !snapshot.tracks.iter().any(|t| t.mid == track.mid) {
-                        snapshot.tracks.insert(0, track.clone());
-                    }
-                } else {
-                    snapshot.tracks.retain(|t| t.mid != track.mid);
-                }
-                true
-            } else {
-                false
-            }
-        };
-        let (page, cursor) = self.location.borrow().clone();
-        if page != Page::Liked {
-            return;
-        }
-        if !liked {
-            self.remove_visible_track(&track.mid, false);
-            return;
-        }
-        if self.liked_sort() != crate::settings::LikedSort::Default && has_snapshot {
-            self.apply_liked_sort();
-            return;
-        }
+    pub(super) fn prepend_visible_track(self: &Rc<Self>, track: &Track) {
         let Some(model) = self.track_model() else {
             self.reload();
             return;
         };
-        if cursor == 0 && track_index(&model, &track.mid).is_none() {
+        if track_index(&model, &track.mid).is_none() {
             model.insert(0, &glib::BoxedAnyObject::new(track.clone()));
             self.adjust_offset(true);
         }
@@ -52,7 +23,7 @@ impl Ui {
         self.track_list
             .borrow()
             .as_ref()
-            .map(|view| view.model.clone())
+            .and_then(|view| view.model.clone().downcast().ok())
     }
 
     pub(super) fn remove_visible_track(self: &Rc<Self>, mid: &str, playlist: bool) {
@@ -85,63 +56,82 @@ impl Ui {
         }
     }
 
-    pub(super) fn cards(self: &Rc<Self>, cards: Vec<Card>, container: &gtk::Box) {
-        let max_cols = if self.location.borrow().0 == Page::Categories {
-            4
-        } else {
-            5
-        };
-        let grid = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .homogeneous(true)
-            .min_children_per_line(2)
-            .max_children_per_line(max_cols)
-            .column_spacing(10)
-            .row_spacing(10)
-            .build();
-        grid.add_css_class("card-grid");
-        self.append_cards(&grid, cards);
-        container.append(&grid);
-        self.card_grid.replace(Some(grid));
+    pub(super) fn cards(self: &Rc<Self>, cards: Vec<Card>) {
+        let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+        append_cards(&store, cards);
+        self.mount_cards(store.upcast());
     }
 
-    pub(super) fn append_cards(self: &Rc<Self>, grid: &gtk::FlowBox, cards: Vec<Card>) {
-        let adapt_ratio = self.location.borrow().0 == Page::Categories;
-        for card in cards {
+    pub(super) fn mount_cards(self: &Rc<Self>, model: gio::ListModel) {
+        let adapt = self.location.borrow().0 == Page::Categories;
+        let factory = gtk::SignalListItemFactory::new();
+        let weak = Rc::downgrade(self);
+        factory.connect_setup(move |_, obj| {
+            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
             let button = gtk::Button::new();
             button.add_css_class("card");
             button.add_css_class("media-card");
             let content = column(8);
-            let (cover, picture) = super::widgets::card_artwork_box(card.icon, adapt_ratio);
-            content.append(&cover);
-            let title = label(&card.title, "heading");
-            title.set_width_chars(1);
-            title.set_max_width_chars(10);
-            title.set_hexpand(true);
-            content.append(&title);
-            if !card.subtitle.is_empty() {
-                let sub = label(&card.subtitle, "caption");
-                sub.add_css_class("dim-label");
-                sub.set_width_chars(1);
-                sub.set_max_width_chars(10);
-                sub.set_hexpand(true);
-                content.append(&sub);
+            let title = label("", "heading");
+            let subtitle = label("", "caption");
+            subtitle.add_css_class("dim-label");
+            for text in [&title, &subtitle] {
+                text.set_width_chars(1);
+                text.set_max_width_chars(10);
+                text.set_hexpand(true);
+                content.append(text);
             }
             button.set_child(Some(&content));
-            if !card.cover.is_empty() {
-                self.artwork(card.cover, &picture);
-            }
-            button.set_tooltip_text(Some(&card.title));
-            let target = card.target;
+            item.set_child(Some(&button));
+            item.set_activatable(false);
             button.connect_clicked(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
+                #[weak]
+                item,
+                #[strong]
+                weak,
                 move |_| {
-                    ui.open(target.clone(), true);
+                    if let Some(ui) = weak.upgrade()
+                        && let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>()
+                    {
+                        let target = obj.borrow::<Card>().target.clone();
+                        ui.open(target, true);
+                    }
                 }
             ));
-            grid.append(&button);
-        }
+            let weak = weak.clone();
+            item.connect_item_notify(move |item| {
+                // 每次绑定替换封面，使上一张图片的异步请求失去目标。
+                if let Some(old) = title.prev_sibling() {
+                    content.remove(&old);
+                }
+                let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
+                    return;
+                };
+                let Some(ui) = weak.upgrade() else { return };
+                let card = obj.borrow::<Card>();
+                let (cover, picture) = super::widgets::card_artwork_box(card.icon, adapt);
+                content.prepend(&cover);
+                title.set_text(&card.title);
+                subtitle.set_text(&card.subtitle);
+                subtitle.set_visible(!card.subtitle.is_empty());
+                button.set_tooltip_text(Some(&card.title));
+                ui.artwork(card.cover.clone(), &picture, super::artwork::Size::Card);
+            });
+        });
+        let grid = gtk::GridView::new(
+            Some(gtk::NoSelection::new(Some(model.clone()))),
+            Some(factory),
+        );
+        grid.set_min_columns(2);
+        grid.set_max_columns(if adapt { 4 } else { 5 });
+        grid.add_css_class("card-grid");
+        let clamp = adw::ClampScrollable::builder()
+            .maximum_size(920)
+            .tightening_threshold(680)
+            .child(&grid)
+            .build();
+        self.scroll.set_child(Some(&clamp));
+        self.card_grid.replace(Some(model));
     }
 
     fn setup_track_row(self: &Rc<Self>, item: &gtk::ListItem, page: &Page) {
@@ -200,7 +190,25 @@ impl Ui {
         line.append(&cover);
         line.append(&words);
         line.append(&duration);
-        if self.credential().is_some()
+        if page.is_local() {
+            let button = super::icon_button("view-more-symbolic", "本地歌曲操作");
+            button.add_css_class("flat");
+            button.add_css_class("circular");
+            button.add_css_class("track-row-action");
+            button.set_valign(gtk::Align::Center);
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[weak]
+                item,
+                move |_| {
+                    if let Some(row) = item.item().and_downcast::<glib::BoxedAnyObject>() {
+                        ui.local_track_actions(&row.borrow::<Track>());
+                    }
+                }
+            ));
+            line.append(&button);
+        } else if self.credential().is_some()
             && let Page::Playlist {
                 id,
                 dir_id: Some(dir_id),
@@ -299,14 +307,18 @@ impl Ui {
             cover.remove_overlay(&play_overlay);
             cover.add_overlay(&picture);
             cover.add_overlay(&play_overlay);
-            ui.artwork(track.thumbnail.clone(), &picture);
+            ui.artwork(track.thumbnail.clone(), &picture, super::artwork::Size::Row);
         });
     }
 
     pub(super) fn tracks(self: &Rc<Self>, tracks: Vec<Track>) {
-        let page = self.location.borrow().0.clone();
         let model = gio::ListStore::new::<glib::BoxedAnyObject>();
         append_tracks(&model, tracks);
+        self.mount_tracks(model.upcast());
+    }
+
+    pub(super) fn mount_tracks(self: &Rc<Self>, model: gio::ListModel) {
+        let page = self.location.borrow().0.clone();
         let factory = gtk::SignalListItemFactory::new();
         let weak = Rc::downgrade(self);
         let row_page = page.clone();
@@ -329,11 +341,15 @@ impl Ui {
             if let Some(ui) = weak.upgrade()
                 && index < queue.n_items()
             {
-                let tracks = queue
-                    .iter::<glib::BoxedAnyObject>()
-                    .flatten()
-                    .map(|obj| obj.borrow::<Track>().clone())
-                    .collect();
+                let tracks = if let Some(local) = queue.downcast_ref::<super::local::LocalModel>() {
+                    local.queue()
+                } else {
+                    queue
+                        .iter::<glib::BoxedAnyObject>()
+                        .flatten()
+                        .map(|obj| obj.borrow::<Track>().clone())
+                        .collect()
+                };
                 ui.play_track_list(Rc::new(tracks), index as usize);
             }
         });
@@ -386,6 +402,14 @@ impl Ui {
     }
 }
 
+pub(super) fn append_cards(model: &gio::ListStore, cards: Vec<Card>) {
+    let items = cards
+        .into_iter()
+        .map(glib::BoxedAnyObject::new)
+        .collect::<Vec<_>>();
+    model.extend_from_slice(&items);
+}
+
 pub(super) fn append_tracks(model: &gio::ListStore, tracks: Vec<Track>) {
     let items = tracks
         .into_iter()
@@ -430,6 +454,80 @@ mod tests {
         assert_eq!(track_index(&model, "0"), Some(0));
         assert_eq!(track_index(&model, "5"), None);
         assert_eq!(track_index(&model, "41"), Some(40));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn virtual_card_grid_recycles_and_appends() {
+        adw::init().unwrap();
+        let app = adw::Application::builder()
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(None::<&gio::Cancellable>).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let ui = Ui::new(&app, crate::api::Api::new().unwrap(), rt.handle().clone());
+        let card = |i| Card {
+            title: format!("Card {i}"),
+            subtitle: String::new(),
+            search_terms: String::new(),
+            icon: "avatar-default-symbolic",
+            cover: String::new(),
+            target: if i == 5000 { Page::Liked } else { Page::Daily },
+        };
+        let settle = || {
+            let main = glib::MainLoop::new(None, false);
+            let stop = main.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(350), move || {
+                stop.quit()
+            });
+            main.run();
+        };
+        let data = (0..5000).map(card).collect();
+        let start = std::time::Instant::now();
+        ui.cards(data);
+        let mount = start.elapsed();
+        ui.window.present();
+        settle();
+        let grid = ui
+            .scroll
+            .child()
+            .unwrap()
+            .downcast::<adw::ClampScrollable>()
+            .unwrap()
+            .child()
+            .unwrap()
+            .downcast::<gtk::GridView>()
+            .unwrap();
+        let children = grid.observe_children();
+        let count = children.n_items();
+        eprintln!("5000 cards, mount={mount:?}, grid children={count}");
+        assert!(count > 0 && count < 1000);
+        let model = ui
+            .card_grid
+            .borrow()
+            .clone()
+            .unwrap()
+            .downcast::<gio::ListStore>()
+            .unwrap();
+        append_cards(&model, vec![card(5000)]);
+        settle();
+        let adj = ui.scroll.vadjustment();
+        adj.set_value(adj.upper());
+        settle();
+        assert!(children.n_items() < 1000);
+        assert_eq!(model.n_items(), 5001);
+        let last = children
+            .iter::<glib::Object>()
+            .flatten()
+            .filter_map(|c| c.downcast::<gtk::Widget>().ok())
+            .filter_map(|c| c.first_child()?.downcast::<gtk::Button>().ok())
+            .find(|b| b.tooltip_text().as_deref() == Some("Card 5000"))
+            .expect("appended card visible");
+        let before = ui.view_request.get();
+        last.emit_clicked();
+        assert!(ui.view_request.get() > before);
+        assert_eq!(ui.location.borrow().0, Page::Liked);
+        ui.window.destroy();
     }
 
     #[test]
@@ -502,7 +600,7 @@ mod tests {
         assert_eq!(tracks_view.fade_edges(), (16.0, 0.0));
         assert!(contains(grid.upcast_ref(), "Song 2000"));
         ui.open(Page::Liked, false);
-        assert!(ui.results_clamp.parent().is_some());
+        assert!(ui.scroll.child().is_none());
         ui.window.destroy();
     }
 }

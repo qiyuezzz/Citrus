@@ -101,6 +101,9 @@ impl Player {
     }
 
     pub fn position_us(&self) -> i64 {
+        if let Some(us) = self.resume_us.get() {
+            return us;
+        }
         if self.loaded.get() {
             self.current_media().timestamp().max(0)
         } else {
@@ -151,7 +154,8 @@ impl Player {
         };
         let playback_status = if media.is_playing() {
             "Playing"
-        } else if (self.loaded.get() && media.error().is_none() && !media.is_ended())
+        } else if self.resume_us.get().is_some()
+            || (self.loaded.get() && media.error().is_none() && !media.is_ended())
             || (self.loading.get() && track.is_some())
         {
             "Paused"

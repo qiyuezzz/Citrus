@@ -19,6 +19,16 @@ pub(super) async fn liked(
     cursor: u64,
     credential: Option<&Credential>,
 ) -> Result<Content> {
+    liked_page(api, client, cursor, credential, 40).await
+}
+
+async fn liked_page(
+    api: &Api,
+    client: &qqmusic_api::Client,
+    cursor: u64,
+    credential: Option<&Credential>,
+    limit: u32,
+) -> Result<Content> {
     let mut output = Content::default();
     let cred = credential.ok_or_else(|| Error::new("请先登录 QQ 音乐"))?;
     let page_resp = read_page(
@@ -26,7 +36,7 @@ pub(super) async fn liked(
         cred,
         AccountRead::FavoriteSongs,
         cursor,
-        40,
+        limit,
         CancellationToken::new(),
     )
     .await
@@ -40,54 +50,41 @@ pub(super) async fn liked(
     Ok(output)
 }
 
-const MAX_SORTED_LIKED_PAGES: usize = 20;
-
 pub(super) async fn liked_all(
     api: &Api,
     client: &qqmusic_api::Client,
     credential: Option<&Credential>,
+    progress: tokio::sync::watch::Sender<usize>,
 ) -> Result<Content> {
-    let cred = credential.ok_or_else(|| Error::new("请先登录 QQ 音乐"))?;
-    let mut tracks = Vec::new();
-    let mut seen = HashSet::new();
-    let mut offset = 0u64;
-    let mut complete = false;
+    collect_liked(
+        |offset| liked_page(api, client, offset, credential, 100),
+        progress,
+    )
+    .await
+}
 
-    for _ in 0..MAX_SORTED_LIKED_PAGES {
-        let page_resp = read_page(
-            client,
-            cred,
-            AccountRead::FavoriteSongs,
-            offset,
-            100,
-            CancellationToken::new(),
-        )
-        .await
-        .map_err(Error::from_qm)?;
-        let songs = valid_songs(crate::api::parse_liked_page_songs(
-            &page_resp.compatibility_json().map_err(Error::from_qm)?,
-        )?);
-        api.remember_liked_songs(cred.musicid, &songs);
-        for track in convert_songs(api, songs) {
-            if seen.insert(track.mid.clone()) {
-                tracks.push(track);
-            }
-        }
-        match page_resp.next_offset {
+// 全局排序必须读完所有页，保留服务端原始顺序供切回“最近收藏”时使用。
+async fn collect_liked<F: Future<Output = Result<Content>>>(
+    mut fetch: impl FnMut(u64) -> F,
+    progress: tokio::sync::watch::Sender<usize>,
+) -> Result<Content> {
+    let mut output = Content::default();
+    let mut seen = HashSet::new();
+    let mut offset = 0;
+    loop {
+        let page = fetch(offset).await?;
+        output.tracks.extend(
+            page.tracks
+                .into_iter()
+                .filter(|t| seen.insert(t.mid.clone())),
+        );
+        progress.send_replace(output.tracks.len());
+        match page.next {
+            None => return Ok(output),
             Some(next) if next > offset => offset = next,
-            _ => {
-                complete = true;
-                break;
-            }
+            _ => return Err(Error::new("收藏列表分页未前进，请重试")),
         }
     }
-
-    Ok(Content {
-        tracks,
-        cards: Vec::new(),
-        next: None,
-        partial: !complete,
-    })
 }
 
 pub(super) async fn playlist(
@@ -141,4 +138,81 @@ pub(super) async fn playlist(
         output.next = (more && fetched > 0).then_some(cursor + fetched);
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::{Track, sort_liked_tracks},
+        settings::LikedSort,
+    };
+
+    #[test]
+    fn liked_sort_reads_past_twenty_pages_and_preserves_default_order() {
+        let (tx, rx) = tokio::sync::watch::channel(0);
+        let mut requests = Vec::new();
+        let content = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(collect_liked(
+                |offset| {
+                    requests.push(offset);
+                    let end = (offset + 100).min(2051);
+                    let tracks = (offset..end)
+                        .map(|n| Track {
+                            mid: n.to_string(),
+                            title: format!("{:04}", 2051 - n),
+                            artist: String::new(),
+                            album: String::new(),
+                            seconds: 0,
+                            thumbnail: String::new(),
+                            cover: String::new(),
+                            id: None,
+                            song_type: 0,
+                            local_path: None,
+                        })
+                        .collect();
+                    std::future::ready(Ok(Content {
+                        tracks,
+                        next: (end < 2051).then_some(end),
+                        ..Default::default()
+                    }))
+                },
+                tx,
+            ))
+            .unwrap();
+        assert_eq!(requests, (0..=2000).step_by(100).collect::<Vec<_>>());
+        assert_eq!(*rx.borrow(), 2051);
+        assert!(!content.partial && content.next.is_none());
+        for sort in [LikedSort::Oldest, LikedSort::Title, LikedSort::Default] {
+            let mut visible = content.tracks.clone();
+            sort_liked_tracks(&mut visible, sort);
+            assert_eq!(visible.len(), 2051);
+            assert_eq!(
+                visible[0].mid,
+                if sort == LikedSort::Default {
+                    "0"
+                } else {
+                    "2050"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn stalled_liked_cursor_does_not_publish_incomplete_snapshot() {
+        let (tx, _) = tokio::sync::watch::channel(0);
+        let result = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(collect_liked(
+                |offset| {
+                    std::future::ready(Ok(Content {
+                        next: Some(offset),
+                        ..Default::default()
+                    }))
+                },
+                tx,
+            ));
+        assert!(result.is_err());
+    }
 }

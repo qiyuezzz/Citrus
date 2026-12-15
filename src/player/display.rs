@@ -118,8 +118,12 @@ impl Player {
 
     pub(super) fn sync_time(&self) {
         let media = self.current_media();
-        let duration = media.duration().max(0) as f64 / 1_000_000.0;
-        let position = media.timestamp().max(0) as f64 / 1_000_000.0;
+        let duration = if self.resume_us.get().is_some() && media.duration() <= 0 {
+            self.track().map_or(0, |t| t.seconds) as f64
+        } else {
+            media.duration().max(0) as f64 / 1_000_000.0
+        };
+        let position = self.position_us() as f64 / 1_000_000.0;
         let total_text = time(duration as u64);
         self.total.set_text(&total_text);
         self.sheet_total.set_text(&total_text);

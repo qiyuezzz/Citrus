@@ -63,11 +63,13 @@ impl Ui {
     pub fn set_account(self: &Rc<Self>, account: Option<Account>) {
         let epoch = self.account_epoch.get() + 1;
         self.account_epoch.set(epoch);
+        self.liked.invalidate();
         self.restoring_account.set(false);
         let logged_in = account.is_some();
         self.sidebar_account.apply(account.as_ref());
         self.account.replace(account);
         if logged_in {
+            self.restore_matching_queue();
             self.update_liked();
             self.refresh_sidebar_playlists(true);
         } else {

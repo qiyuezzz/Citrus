@@ -1,6 +1,8 @@
 //! EchoPlayer 应用入口。初始化资源和网络运行时，在 GTK 主线程管理窗口及播放器的生命周期。
 
 mod api;
+#[cfg(test)]
+mod benchmarks;
 mod catalog;
 mod fade;
 mod local;
@@ -9,6 +11,7 @@ mod lyrics;
 mod mpris;
 mod player;
 mod settings;
+mod storage;
 mod stream;
 mod theme;
 mod ui;
@@ -70,6 +73,7 @@ fn main() -> glib::ExitCode {
     app.connect_shutdown(move |_| {
         if let Some(ui) = active_shutdown.borrow_mut().take() {
             ui.save_window_size();
+            ui.save_playback();
             ui.player.shutdown();
         }
     });
@@ -88,6 +92,7 @@ fn main() -> glib::ExitCode {
                     ui.window.set_visible(false);
                     return glib::Propagation::Stop;
                 }
+                ui.save_playback();
                 ui.player.shutdown();
             }
             if let Some(owner) = owner.upgrade() {
@@ -96,6 +101,8 @@ fn main() -> glib::ExitCode {
             glib::Propagation::Proceed
         });
         ui.window.present();
+        ui.restore_playback();
+        ui.start_local_watch();
         ui.restore_account();
         ui.open(ui.home_page().to_page(), false);
         update::schedule_startup_check(&ui);

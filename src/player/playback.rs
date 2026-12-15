@@ -13,6 +13,7 @@ impl Ui {
         let len = queue.len();
         let queue_id = self.player.queue_id.get() + 1;
         self.player.queue_id.set(queue_id);
+        self.player.deferred_session.take();
         self.player.queue.replace(queue);
         self.player.order.borrow_mut().reset_queue(len, index);
         self.clear_queue_feed();
@@ -66,7 +67,7 @@ impl Ui {
             media.play();
             player.buttons();
         } else if !player.loading.get() {
-            self.play(player.index.get());
+            self.play_from(player.index.get(), player.resume_us.get());
         }
     }
 
@@ -89,6 +90,7 @@ impl Ui {
 
     pub fn stop_playback(&self) {
         let player = &self.player;
+        player.resume_us.take();
         player.request.set(player.request.get() + 1);
         player.cancel_play_task();
         player.loading.set(false);
@@ -131,6 +133,10 @@ impl Ui {
 
     /// 开始播放指定队列索引。音源、封面与歌词独立加载，共用本次播放请求编号。
     pub(super) fn play(self: &Rc<Self>, index: usize) {
+        self.play_from(index, None);
+    }
+
+    fn play_from(self: &Rc<Self>, index: usize, resume: Option<i64>) {
         let player = &self.player;
         let Some(track) = player.queue.borrow().get(index).cloned() else {
             return;
@@ -139,6 +145,7 @@ impl Ui {
         let request = player.request.get() + 1;
         player.request.set(request);
         player.cancel_play_task();
+        player.resume_us.set(resume);
         player.index.set(index);
         player.loading.set(true);
         player.loaded.set(false);

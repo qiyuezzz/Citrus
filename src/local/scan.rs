@@ -24,120 +24,165 @@ const AUDIO_EXTENSIONS: &[&str] = &[
 const COVER_STEMS: &[&str] = &["cover", "folder", "front", "album", "albumart", "thumb"];
 const COVER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
-pub fn scan_folders(folders: &[String], cached: &HashMap<PathBuf, LocalTrack>) -> Vec<LocalTrack> {
-    let mut visited_dirs: HashSet<PathBuf> = HashSet::new();
-    let mut seen_files: HashSet<PathBuf> = HashSet::new();
-    let mut folder_covers: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
-    let mut tracks = Vec::new();
-
-    for folder in folders {
-        let root = PathBuf::from(folder);
-        if root.is_dir() {
-            walk_dir(
-                &root,
-                cached,
-                &mut visited_dirs,
-                &mut seen_files,
-                &mut folder_covers,
-                &mut tracks,
-            );
-        }
-    }
-    tracks
+pub fn affects_library(path: &Path) -> bool {
+    is_supported_audio(path) || cover_match_priority(path).is_some()
 }
 
-fn walk_dir(
-    dir: &Path,
+#[cfg(test)]
+pub(super) fn scan_folders(
+    folders: &[String],
     cached: &HashMap<PathBuf, LocalTrack>,
-    visited_dirs: &mut HashSet<PathBuf>,
-    seen_files: &mut HashSet<PathBuf>,
-    folder_covers: &mut HashMap<PathBuf, Option<PathBuf>>,
-    tracks: &mut Vec<LocalTrack>,
-) {
-    let Ok(canonical_dir) = fs::canonicalize(dir) else {
-        return;
+) -> Vec<LocalTrack> {
+    scan_with_dirs(folders, cached).0
+}
+
+pub(super) fn scan_with_dirs(
+    folders: &[String],
+    cached: &HashMap<PathBuf, LocalTrack>,
+) -> (Vec<LocalTrack>, HashSet<PathBuf>) {
+    let mut walker = Walker {
+        cached,
+        visited_dirs: HashSet::new(),
+        seen_files: HashSet::new(),
+        tracks: Vec::new(),
     };
-    if !visited_dirs.insert(canonical_dir.clone()) {
-        return;
+    for folder in folders {
+        walker.walk(Path::new(folder), true);
+        if !Path::new(folder).exists() {
+            walker.visited_dirs.insert(PathBuf::from(folder));
+        }
     }
+    (walker.tracks, walker.visited_dirs)
+}
 
-    let Ok(entries) = fs::read_dir(&canonical_dir) else {
-        return;
+// 普通文件变化只重读受影响的目录。目录结构变化或符号链接需要重新核对全树。
+pub(super) fn refresh_dirs(
+    previous: &super::Index,
+    changed: &HashSet<PathBuf>,
+) -> Option<Vec<LocalTrack>> {
+    if !changed.is_subset(&previous.directories)
+        || previous
+            .tracks
+            .iter()
+            .any(|t| t.path.parent() != Some(&t.dir_path))
+    {
+        return None;
+    }
+    let (changed_tracks, tracks): (Vec<_>, Vec<_>) = previous
+        .tracks
+        .iter()
+        .cloned()
+        .partition(|t| changed.contains(&t.dir_path));
+    let cached = changed_tracks
+        .into_iter()
+        .map(|t| (t.path.clone(), t))
+        .collect();
+    let mut walker = Walker {
+        cached: &cached,
+        visited_dirs: HashSet::new(),
+        seen_files: tracks.iter().map(|t| t.path.clone()).collect(),
+        tracks,
     };
-
-    let mut subdirs = Vec::new();
-    let mut audio_files = Vec::new();
-    let mut dir_cover: Option<PathBuf> = None;
-    let mut cover_priority = usize::MAX;
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        if name.to_str().is_some_and(|s| s.starts_with('.')) {
-            continue;
-        }
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        let is_dir = if file_type.is_symlink() {
-            fs::metadata(&path).is_ok_and(|m| m.is_dir())
-        } else {
-            file_type.is_dir()
-        };
-        if is_dir {
-            subdirs.push(path);
-            continue;
-        }
-        let is_file = if file_type.is_symlink() {
-            fs::metadata(&path).is_ok_and(|m| m.is_file())
-        } else {
-            file_type.is_file()
-        };
-        if !is_file {
-            continue;
-        }
-        if let Some(priority) = cover_match_priority(&path)
-            && priority < cover_priority
-        {
-            cover_priority = priority;
-            dir_cover = Some(path.clone());
-        }
-        if is_supported_audio(&path) {
-            audio_files.push(path);
-        }
+    for dir in changed {
+        walker.walk(dir, false);
     }
+    Some(walker.tracks)
+}
 
-    let resolved_cover = folder_covers
-        .entry(canonical_dir.clone())
-        .or_insert(dir_cover)
-        .clone();
+struct Walker<'a> {
+    cached: &'a HashMap<PathBuf, LocalTrack>,
+    visited_dirs: HashSet<PathBuf>,
+    seen_files: HashSet<PathBuf>,
+    tracks: Vec<LocalTrack>,
+}
 
-    for path in audio_files {
-        let Ok(canonical_file) = fs::canonicalize(&path) else {
-            continue;
+impl Walker<'_> {
+    fn walk(&mut self, dir: &Path, recursive: bool) {
+        let Ok(canonical_dir) = fs::canonicalize(dir) else {
+            return;
         };
-        if !seen_files.insert(canonical_file.clone()) {
-            continue;
+        if !self.visited_dirs.insert(canonical_dir.clone()) {
+            return;
         }
-        if let Some(track) = read_or_reuse_track(
-            &canonical_file,
-            &canonical_dir,
-            resolved_cover.clone(),
-            cached,
-        ) {
-            tracks.push(track);
-        }
-    }
 
-    for subdir in subdirs {
-        walk_dir(
-            &subdir,
-            cached,
-            visited_dirs,
-            seen_files,
-            folder_covers,
-            tracks,
-        );
+        let Ok(entries) = fs::read_dir(&canonical_dir) else {
+            return;
+        };
+
+        let mut subdirs = Vec::new();
+        let mut audio_files = Vec::new();
+        let mut dir_cover: Option<PathBuf> = None;
+        let mut cover_priority = usize::MAX;
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if name.to_str().is_some_and(|s| s.starts_with('.')) {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            let is_dir = if file_type.is_symlink() {
+                fs::metadata(&path).is_ok_and(|m| m.is_dir())
+            } else {
+                file_type.is_dir()
+            };
+            if is_dir {
+                if recursive {
+                    subdirs.push(path);
+                }
+                continue;
+            }
+            let is_file = if file_type.is_symlink() {
+                fs::metadata(&path).is_ok_and(|m| m.is_file())
+            } else {
+                file_type.is_file()
+            };
+            if !is_file {
+                continue;
+            }
+            if let Some(priority) = cover_match_priority(&path)
+                && priority < cover_priority
+            {
+                cover_priority = priority;
+                dir_cover = Some(path.clone());
+            }
+            if is_supported_audio(&path) {
+                audio_files.push(path);
+            }
+        }
+
+        // 即使音频命中缓存，目录图片也可能单独替换。每个目录只读一次元数据。
+        let stamp = dir_cover
+            .as_ref()
+            .and_then(|p| fs::metadata(p).ok())
+            .map(|m| {
+                let (s, n) = modified_stamp(&m);
+                (s, n, m.len())
+            })
+            .unwrap_or_default();
+        for path in audio_files {
+            let Ok(canonical_file) = fs::canonicalize(&path) else {
+                continue;
+            };
+            if !self.seen_files.insert(canonical_file.clone()) {
+                continue;
+            }
+            if let Some(mut track) = read_or_reuse_track(
+                &canonical_file,
+                &canonical_dir,
+                dir_cover.clone(),
+                self.cached,
+            ) {
+                track.folder_stamp = stamp;
+                self.tracks.push(track);
+            }
+        }
+
+        for subdir in subdirs {
+            self.walk(&subdir, true);
+        }
     }
 }
 
@@ -195,6 +240,7 @@ fn read_track_metadata(
         let mut artist = String::new();
         let mut title = String::new();
         let mut album = String::new();
+        let mut album_artist = String::new();
         let mut track_number = None;
         let mut disc_number = None;
 
@@ -217,6 +263,12 @@ fn read_track_metadata(
             if let Some(raw_album) = tag.album() {
                 album = raw_album.trim().to_owned();
             }
+            album_artist = tag
+                .get_strings(&ItemKey::AlbumArtist)
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .collect::<Vec<_>>()
+                .join(" / ");
             track_number = tag.track();
             disc_number = tag.disk();
         }
@@ -239,11 +291,13 @@ fn read_track_metadata(
             title,
             artist,
             album,
+            album_artist,
             seconds,
             track_number,
             disc_number,
             has_embedded_cover,
             folder_cover,
+            folder_stamp: Default::default(),
         };
     }
 
@@ -256,11 +310,13 @@ fn read_track_metadata(
         title: fallback_title,
         artist: fallback_artist.unwrap_or_default(),
         album: String::new(),
+        album_artist: String::new(),
         seconds: 0,
         track_number: None,
         disc_number: None,
         has_embedded_cover: false,
         folder_cover,
+        folder_stamp: Default::default(),
     }
 }
 
@@ -291,7 +347,7 @@ fn modified_stamp(meta: &fs::Metadata) -> (u64, u32) {
     (elapsed.as_secs(), elapsed.subsec_nanos())
 }
 
-fn is_supported_audio(path: &Path) -> bool {
+pub(super) fn is_supported_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
@@ -304,6 +360,14 @@ fn cover_match_priority(path: &Path) -> Option<usize> {
     }
     let stem = path.file_stem()?.to_str()?.to_ascii_lowercase();
     COVER_STEMS.iter().position(|candidate| *candidate == stem)
+}
+
+// 导入的歌单可能引用扫描目录之外的单个音频文件。
+pub(super) fn external_track(path: &Path) -> Option<LocalTrack> {
+    if !path.is_absolute() || !is_supported_audio(path) || !path.is_file() {
+        return None;
+    }
+    read_or_reuse_track(path, path.parent()?, None, &HashMap::new())
 }
 
 #[cfg(test)]
@@ -362,8 +426,12 @@ mod tests {
         cached_track.title = "Cached Title".to_owned();
         let mut cache_map = HashMap::new();
         cache_map.insert(cached_track.path.clone(), cached_track);
+        fs::write(&cover, b"updated-cover").unwrap();
         let reused = scan_folders(&folders, &cache_map);
         assert_eq!(reused.len(), 1);
+        assert_ne!(reused[0].cover_key(), scanned[0].cover_key());
+        assert_eq!(reused[0].to_track().cover, scanned[0].to_track().cover);
+        assert!(!reused[0].to_track().cover.contains('#'));
         assert_eq!(reused[0].title, "Cached Title");
 
         let _ = fs::remove_dir_all(&base);

@@ -16,10 +16,19 @@ pub enum LocalTab {
     Albums,
     Artists,
     Folders,
+    Favorites,
+    Playlists,
 }
 
 impl LocalTab {
-    pub const ALL: [Self; 4] = [Self::Tracks, Self::Albums, Self::Artists, Self::Folders];
+    pub const ALL: [Self; 6] = [
+        Self::Tracks,
+        Self::Albums,
+        Self::Artists,
+        Self::Folders,
+        Self::Favorites,
+        Self::Playlists,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -27,6 +36,8 @@ impl LocalTab {
             Self::Albums => "专辑",
             Self::Artists => "歌手",
             Self::Folders => "文件夹",
+            Self::Favorites => "本地收藏",
+            Self::Playlists => "本地歌单",
         }
     }
 
@@ -36,6 +47,8 @@ impl LocalTab {
             Self::Albums => "albums",
             Self::Artists => "artists",
             Self::Folders => "folders",
+            Self::Favorites => "favorites",
+            Self::Playlists => "playlists",
         }
     }
 
@@ -45,6 +58,8 @@ impl LocalTab {
             "albums" => Some(Self::Albums),
             "artists" => Some(Self::Artists),
             "folders" => Some(Self::Folders),
+            "favorites" => Some(Self::Favorites),
+            "playlists" => Some(Self::Playlists),
             _ => None,
         }
     }
@@ -55,6 +70,8 @@ impl LocalTab {
             Self::Albums => "media-optical-symbolic",
             Self::Artists => "avatar-default-symbolic",
             Self::Folders => "folder-music-symbolic",
+            Self::Favorites => "starred-symbolic",
+            Self::Playlists => "view-list-symbolic",
         }
     }
 }
@@ -98,7 +115,7 @@ pub enum Page {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Track {
     pub mid: String,
     pub id: Option<i64>,
@@ -120,6 +137,7 @@ impl Track {
 
 #[derive(Clone)]
 pub struct Card {
+    pub search_terms: String,
     pub title: String,
     pub subtitle: String,
     pub icon: &'static str,
@@ -274,6 +292,7 @@ impl Card {
     fn playlist(id: String, title: String, subtitle: String, cover: String) -> Self {
         let title = non_empty(title, "未命名歌单");
         Self {
+            search_terms: String::new(),
             target: Page::Playlist {
                 id,
                 name: title.clone(),
@@ -329,9 +348,13 @@ pub async fn load(
     }
 }
 
-pub async fn load_all_liked(api: &Api, credential: Option<&Credential>) -> Result<Content> {
+pub async fn load_all_liked(
+    api: &Api,
+    credential: Option<&Credential>,
+    progress: tokio::sync::watch::Sender<usize>,
+) -> Result<Content> {
     let client = api.client_for(credential)?;
-    library::liked_all(api, &client, credential).await
+    library::liked_all(api, &client, credential, progress).await
 }
 
 pub fn sort_liked_tracks(tracks: &mut [Track], sort: crate::settings::LikedSort) {
@@ -428,7 +451,7 @@ fn convert_songs(api: &Api, songs: Vec<Song>) -> Vec<Track> {
         .collect()
 }
 
-fn valid_mid(mid: &str) -> bool {
+pub(crate) fn valid_mid(mid: &str) -> bool {
     !mid.is_empty() && mid.len() <= 64 && mid.bytes().all(|c| c.is_ascii_alphanumeric())
 }
 

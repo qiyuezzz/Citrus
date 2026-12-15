@@ -227,7 +227,8 @@ impl Ui {
         {
             *name = new_name.to_owned();
         }
-        for (page, _) in self.history.borrow_mut().iter_mut() {
+        for entry in self.history.borrow_mut().iter_mut() {
+            let page = &mut entry.location.0;
             if let Page::Playlist {
                 dir_id: hist_dir,
                 name,
@@ -282,7 +283,8 @@ impl Ui {
                             Ok(()) => {
                                 {
                                     let mut history = ui.history.borrow_mut();
-                                    history.retain(|(page, _)| {
+                                    history.retain(|entry| {
+                                        let page = &entry.location.0;
                                         !matches!(
                                             page,
                                             Page::Playlist {
