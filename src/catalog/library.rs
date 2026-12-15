@@ -1,5 +1,7 @@
 //! 加载收藏歌曲及歌单详情，区分自建歌单目录和公开歌单标识。
 
+use std::collections::HashSet;
+
 use super::{Content, convert_songs, valid_songs};
 use crate::api::{Api, Error, Result};
 use qqmusic_api::Credential;
@@ -36,6 +38,56 @@ pub(super) async fn liked(
     output.tracks = convert_songs(api, songs);
     output.next = page_resp.next_offset;
     Ok(output)
+}
+
+const MAX_SORTED_LIKED_PAGES: usize = 20;
+
+pub(super) async fn liked_all(
+    api: &Api,
+    client: &qqmusic_api::Client,
+    credential: Option<&Credential>,
+) -> Result<Content> {
+    let cred = credential.ok_or_else(|| Error::new("请先登录 QQ 音乐"))?;
+    let mut tracks = Vec::new();
+    let mut seen = HashSet::new();
+    let mut offset = 0u64;
+    let mut complete = false;
+
+    for _ in 0..MAX_SORTED_LIKED_PAGES {
+        let page_resp = read_page(
+            client,
+            cred,
+            AccountRead::FavoriteSongs,
+            offset,
+            100,
+            CancellationToken::new(),
+        )
+        .await
+        .map_err(Error::from_qm)?;
+        let songs = valid_songs(crate::api::parse_liked_page_songs(
+            &page_resp.compatibility_json().map_err(Error::from_qm)?,
+        )?);
+        api.remember_liked_songs(cred.musicid, &songs);
+        for track in convert_songs(api, songs) {
+            if seen.insert(track.mid.clone()) {
+                tracks.push(track);
+            }
+        }
+        match page_resp.next_offset {
+            Some(next) if next > offset => offset = next,
+            _ => {
+                complete = true;
+                break;
+            }
+        }
+    }
+
+    Ok(Content {
+        tracks,
+        cards: Vec::new(),
+        next: None,
+        partial: !complete,
+    })
 }
 
 pub(super) async fn playlist(

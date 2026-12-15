@@ -1,30 +1,9 @@
-//! 加载发现页、分类、排行榜和电台，将各接口结果转换成可导航的卡片或曲目。
+//! 加载分类、排行榜和歌手，将各接口结果转换成可导航的卡片或曲目。
 
 use super::{Card, Content, Page, convert_songs, non_empty, valid_mid, valid_songs};
 use crate::api::{Api, Error, Result};
 
 use qqmusic_api::models::discovery::FeedCardKind;
-
-pub(super) async fn discover(client: &qqmusic_api::Client) -> Result<Content> {
-    let mut output = Content::default();
-    let items = client
-        .recommend
-        .get_web_songlists(0, 18)
-        .await
-        .map_err(Error::from_qm)?;
-    output.cards = items
-        .into_iter()
-        .map(|item| {
-            Card::playlist(
-                item.id.to_string(),
-                item.title,
-                item.creator,
-                item.cover_url,
-            )
-        })
-        .collect();
-    Ok(output)
-}
 
 pub(super) async fn categories(client: &qqmusic_api::Client) -> Result<Content> {
     let mut output = Content::default();
@@ -202,29 +181,5 @@ pub(super) async fn singer_songs(
     let songs = valid_songs(resp.song_list);
     output.tracks = convert_songs(api, songs);
     output.next = (fetched > 0 && page_num * PAGE_SIZE < resp.total_num).then_some(cursor + 1);
-    Ok(output)
-}
-
-pub(super) async fn radios(client: &qqmusic_api::Client) -> Result<Content> {
-    let mut output = Content::default();
-    let items = client.discovery.podcasts().await.map_err(Error::from_qm)?;
-    output.cards = items
-        .into_iter()
-        .filter(|c| c.id.parse::<u64>().is_ok())
-        .map(|c| {
-            let title = non_empty(c.title, "电台");
-            Card {
-                target: Page::Playlist {
-                    id: c.id,
-                    name: title.clone(),
-                    dir_id: None,
-                },
-                title,
-                subtitle: c.subtitle,
-                icon: "network-wireless-symbolic",
-                cover: c.cover_url,
-            }
-        })
-        .collect();
     Ok(output)
 }

@@ -1,10 +1,12 @@
 //! 组装主窗口、导航栏和播放区域，初始化界面状态并连接交互事件。
 
-use super::{SidebarAccountButton, Ui, column, icon_button, label, primary_menu_button};
+use super::{
+    SidebarAccountButton, Ui, build_radio_menu, column, icon_button, label, primary_menu_button,
+};
 use crate::api::Api;
 use crate::catalog::{LocalTab, Page};
 use crate::player::Player;
-use crate::settings::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Settings};
+use crate::settings::{LikedSort, LocalSort, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Settings};
 use crate::theme::CoverTheme;
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
@@ -31,7 +33,8 @@ impl Ui {
             window.maximize();
         }
 
-        let window_title = adw::WindowTitle::new(Page::Liked.title(), "");
+        let initial_page = settings.home_page.to_page();
+        let window_title = adw::WindowTitle::new(initial_page.title(), "");
         let content_header = adw::HeaderBar::builder()
             .title_widget(&window_title)
             .show_start_title_buttons(false)
@@ -43,9 +46,14 @@ impl Ui {
             .tooltip_text("显示 / 隐藏侧栏")
             .build();
         sidebar_toggle.update_property(&[gtk::accessible::Property::Label("显示 / 隐藏侧栏")]);
+        let home = icon_button(
+            "go-home-symbolic",
+            &format!("主页（{}）", settings.home_page.label()),
+        );
         let back = icon_button("go-previous-symbolic", "返回上一页");
         back.set_visible(false);
         content_header.pack_start(&sidebar_toggle);
+        content_header.pack_start(&home);
         content_header.pack_start(&back);
 
         let refresh = icon_button("view-refresh-symbolic", "刷新");
@@ -95,6 +103,55 @@ impl Ui {
         primary_menu_model.append(Some("关于 EchoPlayer"), Some("win.about"));
         primary_menu_model.append(Some("退出"), Some("app.quit"));
 
+        let music_hall_action = gio::SimpleAction::new_stateful(
+            "music-hall-tab",
+            Some(glib::VariantTy::STRING),
+            &"0".to_variant(),
+        );
+        let music_hall_items: Vec<(&str, String)> = crate::catalog::MUSIC_HALL_LABELS
+            .iter()
+            .enumerate()
+            .map(|(idx, &item_label)| (item_label, idx.to_string()))
+            .collect();
+        let music_hall_refs: Vec<(&str, &str)> = music_hall_items
+            .iter()
+            .map(|(item_label, target)| (*item_label, target.as_str()))
+            .collect();
+        let music_hall_menu_model = build_radio_menu("win.music-hall-tab", &music_hall_refs);
+
+        let local_tab_action = gio::SimpleAction::new_stateful(
+            "local-tab",
+            Some(glib::VariantTy::STRING),
+            &LocalTab::Tracks.key().to_variant(),
+        );
+        let local_tab_items: Vec<(&str, &str)> = LocalTab::ALL
+            .iter()
+            .map(|tab| (tab.label(), tab.key()))
+            .collect();
+        let local_tab_menu_model = build_radio_menu("win.local-tab", &local_tab_items);
+
+        let local_sort_action = gio::SimpleAction::new_stateful(
+            "local-sort",
+            Some(glib::VariantTy::STRING),
+            &settings.local_sort.as_str().to_variant(),
+        );
+        let local_sort_items: Vec<(&str, &str)> = LocalSort::ALL
+            .iter()
+            .map(|sort| (sort.label(), sort.as_str()))
+            .collect();
+        let local_sort_menu_model = build_radio_menu("win.local-sort", &local_sort_items);
+
+        let liked_sort_action = gio::SimpleAction::new_stateful(
+            "liked-sort",
+            Some(glib::VariantTy::STRING),
+            &settings.liked_sort.as_str().to_variant(),
+        );
+        let liked_sort_items: Vec<(&str, &str)> = LikedSort::ALL
+            .iter()
+            .map(|sort| (sort.label(), sort.as_str()))
+            .collect();
+        let liked_sort_menu_model = build_radio_menu("win.liked-sort", &liked_sort_items);
+
         let sidebar_header = adw::HeaderBar::builder()
             .show_title(false)
             .show_end_title_buttons(false)
@@ -110,8 +167,7 @@ impl Ui {
         sidebar_list.set_activate_on_single_click(true);
 
         let sidebar_items = [
-            (Page::Discover, "view-grid-symbolic"),
-            (Page::Radios, "network-wireless-symbolic"),
+            (Page::Charts, "view-grid-symbolic"),
             (
                 Page::Local {
                     tab: LocalTab::Tracks,
@@ -138,7 +194,7 @@ impl Ui {
         sidebar_list.set_header_func(|row, _| {
             let title = match row.index() {
                 0 => Some(("浏览", true)),
-                2 => Some(("我的音乐", false)),
+                1 => Some(("我的音乐", false)),
                 _ => None,
             };
             if let Some((text, first)) = title {
@@ -428,6 +484,9 @@ impl Ui {
             local_folders: RefCell::new(settings.local_folders),
             local_sort: Cell::new(settings.local_sort),
             local_snapshot: RefCell::new(None),
+            liked_sort: Cell::new(settings.liked_sort),
+            liked_snapshot: RefCell::new(None),
+            home_page: Cell::new(settings.home_page),
             account: RefCell::new(None),
             account_epoch: Cell::new(0),
             restoring_account: Cell::new(false),
@@ -435,6 +494,14 @@ impl Ui {
             sidebar_account,
             sidebar_menu,
             primary_menu_model,
+            music_hall_action,
+            music_hall_menu_model,
+            local_tab_action,
+            local_tab_menu_model,
+            local_sort_action,
+            local_sort_menu_model,
+            liked_sort_action,
+            liked_sort_menu_model,
             toasts,
             toast: RefCell::new(None),
             window_stack,
@@ -463,6 +530,7 @@ impl Ui {
             inline_spinner,
             sub_header_row,
             intro,
+            home,
             back,
             refresh,
             header_actions,
@@ -471,7 +539,7 @@ impl Ui {
             results_clamp,
             results,
             footer,
-            location: RefCell::new((Page::Liked, 0)),
+            location: RefCell::new((initial_page, 0)),
             history: RefCell::new(Vec::new()),
             view_request: Cell::new(0),
             track_list: RefCell::new(None),

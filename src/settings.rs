@@ -5,7 +5,10 @@ use std::{collections::HashSet, fs, path::PathBuf, rc::Rc};
 use adw::prelude::*;
 use serde_json::json;
 
-use crate::ui::Ui;
+use crate::{
+    catalog::{LocalTab, Page},
+    ui::Ui,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LocalSort {
@@ -43,6 +46,97 @@ impl LocalSort {
             Self::Artist => "按歌手",
             Self::Album => "按专辑",
             Self::ModifiedDesc => "最近修改",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LikedSort {
+    #[default]
+    Default,
+    Oldest,
+    Title,
+    Artist,
+    Album,
+}
+
+impl LikedSort {
+    pub const ALL: [Self; 5] = [
+        Self::Default,
+        Self::Oldest,
+        Self::Title,
+        Self::Artist,
+        Self::Album,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Oldest => "oldest",
+            Self::Title => "title",
+            Self::Artist => "artist",
+            Self::Album => "album",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim() {
+            "oldest" => Self::Oldest,
+            "title" => Self::Title,
+            "artist" => Self::Artist,
+            "album" => Self::Album,
+            _ => Self::Default,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "最近收藏",
+            Self::Oldest => "最早收藏",
+            Self::Title => "按歌名",
+            Self::Artist => "按歌手",
+            Self::Album => "按专辑",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HomePage {
+    #[default]
+    Liked,
+    Local,
+}
+
+impl HomePage {
+    pub const ALL: [Self; 2] = [Self::Liked, Self::Local];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Liked => "liked",
+            Self::Local => "local",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim() {
+            "local" => Self::Local,
+            _ => Self::Liked,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Liked => "收藏列表",
+            Self::Local => "本地乐库",
+        }
+    }
+
+    pub fn to_page(self) -> Page {
+        match self {
+            Self::Liked => Page::Liked,
+            Self::Local => Page::Local {
+                tab: LocalTab::Tracks,
+            },
         }
     }
 }
@@ -153,6 +247,8 @@ pub struct Settings {
     pub play_mode: PlayMode,
     pub local_folders: Vec<String>,
     pub local_sort: LocalSort,
+    pub liked_sort: LikedSort,
+    pub home_page: HomePage,
 }
 
 impl Default for Settings {
@@ -167,6 +263,8 @@ impl Default for Settings {
             play_mode: PlayMode::Sequential,
             local_folders: Vec::new(),
             local_sort: LocalSort::Title,
+            liked_sort: LikedSort::Default,
+            home_page: HomePage::Liked,
         }
     }
 }
@@ -230,6 +328,14 @@ impl Settings {
                 .as_str()
                 .map(LocalSort::parse)
                 .unwrap_or_default(),
+            liked_sort: value["liked_sort"]
+                .as_str()
+                .map(LikedSort::parse)
+                .unwrap_or_default(),
+            home_page: value["home_page"]
+                .as_str()
+                .map(HomePage::parse)
+                .unwrap_or_default(),
         }
     }
 
@@ -246,6 +352,8 @@ impl Settings {
             "play_mode": self.play_mode.as_str(),
             "local_folders": self.local_folders,
             "local_sort": self.local_sort.as_str(),
+            "liked_sort": self.liked_sort.as_str(),
+            "home_page": self.home_page.as_str(),
         })
     }
 
@@ -310,6 +418,28 @@ pub fn show(ui: &Rc<Ui>) {
         .build();
 
     let general_group = adw::PreferencesGroup::builder().title("常规").build();
+    let home_labels = HomePage::ALL.map(HomePage::label);
+    let home_model = gtk::StringList::new(&home_labels);
+    let home_selected = HomePage::ALL
+        .iter()
+        .position(|item| *item == ui.home_page())
+        .unwrap_or(0) as u32;
+    let home_row = adw::ComboRow::builder()
+        .title("主页")
+        .subtitle("点击左上角主页按钮及启动时打开的页面")
+        .model(&home_model)
+        .selected(home_selected)
+        .build();
+    home_row.add_prefix(&gtk::Image::from_icon_name("go-home-symbolic"));
+    let weak_ui_home = Rc::downgrade(ui);
+    home_row.connect_selected_notify(move |row| {
+        if let Some(ui) = weak_ui_home.upgrade()
+            && let Some(&next) = HomePage::ALL.get(row.selected() as usize)
+        {
+            ui.set_home_page(next);
+        }
+    });
+    general_group.add(&home_row);
     general_group.add(&switch_row(
         ui,
         "image-x-generic-symbolic",
@@ -449,6 +579,29 @@ mod tests {
     }
 
     #[test]
+    fn liked_sort_parses_and_formats() {
+        for sort in LikedSort::ALL {
+            assert_eq!(LikedSort::parse(sort.as_str()), sort);
+        }
+        assert_eq!(LikedSort::parse("unknown"), LikedSort::Default);
+    }
+
+    #[test]
+    fn home_page_parses_and_converts() {
+        for home in HomePage::ALL {
+            assert_eq!(HomePage::parse(home.as_str()), home);
+        }
+        assert_eq!(HomePage::parse("unknown"), HomePage::Liked);
+        assert_eq!(HomePage::Liked.to_page(), Page::Liked);
+        assert_eq!(
+            HomePage::Local.to_page(),
+            Page::Local {
+                tab: LocalTab::Tracks,
+            }
+        );
+    }
+
+    #[test]
     fn settings_default_and_json_roundtrip() {
         let defaults = Settings::default();
         assert!(!defaults.play_in_background);
@@ -458,6 +611,8 @@ mod tests {
         assert_eq!(defaults.initial_window_size(), WindowSize::default());
         assert!(defaults.local_folders.is_empty());
         assert_eq!(defaults.local_sort, LocalSort::Title);
+        assert_eq!(defaults.liked_sort, LikedSort::Default);
+        assert_eq!(defaults.home_page, HomePage::Liked);
 
         let legacy = Settings::from_json(r#"{"cover_gradient":false,"play_mode":"shuffle"}"#);
         assert!(!legacy.cover_gradient);
@@ -469,12 +624,16 @@ mod tests {
         assert_eq!(legacy.play_mode, PlayMode::Shuffle);
         assert!(legacy.local_folders.is_empty());
         assert_eq!(legacy.local_sort, LocalSort::Title);
+        assert_eq!(legacy.liked_sort, LikedSort::Default);
+        assert_eq!(legacy.home_page, HomePage::Liked);
 
         let dedup = Settings::from_json(
-            r#"{"local_folders":[" /music/a ","","/music/a","/music/b"],"local_sort":"modified_desc"}"#,
+            r#"{"local_folders":[" /music/a ","","/music/a","/music/b"],"local_sort":"modified_desc","liked_sort":"artist","home_page":"local"}"#,
         );
         assert_eq!(dedup.local_folders, vec!["/music/a", "/music/b"]);
         assert_eq!(dedup.local_sort, LocalSort::ModifiedDesc);
+        assert_eq!(dedup.liked_sort, LikedSort::Artist);
+        assert_eq!(dedup.home_page, HomePage::Local);
 
         for flag in [false, true] {
             let window_size = WindowSize::clamped(1440, 900, flag);
@@ -491,6 +650,16 @@ mod tests {
                     LocalSort::Album
                 } else {
                     LocalSort::Artist
+                },
+                liked_sort: if flag {
+                    LikedSort::Album
+                } else {
+                    LikedSort::Oldest
+                },
+                home_page: if flag {
+                    HomePage::Local
+                } else {
+                    HomePage::Liked
                 },
             };
             let serialized = original.to_json_value().to_string();

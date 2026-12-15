@@ -27,7 +27,7 @@ use crate::{
     catalog::{self, Content, LocalTab, Page},
     local::{LocalLibrary, LocalPageSnapshot, group_cards, group_tracks, sort_tracks},
     player::Player,
-    settings::{LocalSort, PlayMode, Settings, WindowSize},
+    settings::{HomePage, LikedSort, LocalSort, PlayMode, Settings, WindowSize},
     theme::CoverTheme,
 };
 
@@ -61,6 +61,12 @@ struct TrackListView {
     queue_id: Cell<Option<u64>>,
 }
 
+pub(super) struct LikedSnapshot {
+    pub(super) account_epoch: u64,
+    pub(super) tracks: Vec<crate::catalog::Track>,
+    pub(super) partial: bool,
+}
+
 pub struct Ui {
     pub window: adw::ApplicationWindow,
     pub api: Api,
@@ -75,6 +81,9 @@ pub struct Ui {
     local_folders: RefCell<Vec<String>>,
     local_sort: Cell<LocalSort>,
     local_snapshot: RefCell<Option<LocalPageSnapshot>>,
+    liked_sort: Cell<LikedSort>,
+    liked_snapshot: RefCell<Option<LikedSnapshot>>,
+    home_page: Cell<HomePage>,
     pub account: RefCell<Option<Account>>,
     account_epoch: Cell<u64>,
     restoring_account: Cell<bool>,
@@ -82,6 +91,14 @@ pub struct Ui {
     sidebar_account: SidebarAccountButton,
     sidebar_menu: gtk::MenuButton,
     primary_menu_model: gio::Menu,
+    music_hall_action: gio::SimpleAction,
+    music_hall_menu_model: gio::Menu,
+    local_tab_action: gio::SimpleAction,
+    local_tab_menu_model: gio::Menu,
+    local_sort_action: gio::SimpleAction,
+    local_sort_menu_model: gio::Menu,
+    liked_sort_action: gio::SimpleAction,
+    liked_sort_menu_model: gio::Menu,
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     window_stack: gtk::Stack,
@@ -110,6 +127,7 @@ pub struct Ui {
     inline_spinner: gtk::Spinner,
     sub_header_row: gtk::Box,
     intro: gtk::Label,
+    home: gtk::Button,
     back: gtk::Button,
     refresh: gtk::Button,
     header_actions: gtk::Box,
@@ -207,6 +225,31 @@ impl Ui {
                     .unwrap_or_else(|_| Err(Error::new("本地乐库读取已中断")))
             });
         }
+        if page == Page::Liked && cursor == 0 {
+            let epoch = self.account_epoch();
+            if let Some(snapshot) = self
+                .liked_snapshot
+                .borrow()
+                .as_ref()
+                .filter(|s| s.account_epoch == epoch)
+            {
+                let content = Content {
+                    tracks: snapshot.tracks.clone(),
+                    cards: Vec::new(),
+                    next: None,
+                    partial: snapshot.partial,
+                };
+                return futures_box(async move { Ok(content) });
+            }
+            if self.liked_sort() != LikedSort::Default {
+                let api = self.api.clone();
+                let credential = self.credential();
+                let fut = self.run_request(async move {
+                    catalog::load_all_liked(&api, credential.as_ref()).await
+                });
+                return futures_box(fut);
+            }
+        }
         let api = self.api.clone();
         let credential = self.credential();
         let fut = self.run_request(async move {
@@ -232,6 +275,37 @@ impl Ui {
         self.save_settings();
     }
 
+    pub fn liked_sort(&self) -> LikedSort {
+        self.liked_sort.get()
+    }
+
+    pub fn set_liked_sort(&self, sort: LikedSort) {
+        self.liked_sort.set(sort);
+        self.save_settings();
+    }
+
+    pub fn home_page(&self) -> HomePage {
+        self.home_page.get()
+    }
+
+    pub fn set_home_page(&self, home: HomePage) {
+        self.home_page.set(home);
+        self.home
+            .set_tooltip_text(Some(&format!("主页（{}）", home.label())));
+        self.save_settings();
+    }
+
+    pub fn go_home(self: &Rc<Self>) {
+        self.set_lyrics_sheet_open(false);
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+        let target = self.home_page().to_page();
+        if self.location.borrow().0 != target {
+            self.open(target, true);
+        }
+    }
+
     fn save_settings(&self) {
         Settings {
             cover_gradient: self.theme.is_enabled(),
@@ -243,6 +317,8 @@ impl Ui {
             play_mode: self.player.play_mode(),
             local_folders: self.local_folders.borrow().clone(),
             local_sort: self.local_sort.get(),
+            liked_sort: self.liked_sort.get(),
+            home_page: self.home_page.get(),
         }
         .save();
     }
@@ -437,6 +513,35 @@ fn build_primary_popover(model: &gio::Menu) -> gtk::PopoverMenu {
     gtk::PopoverMenu::from_model(Some(model))
 }
 
+pub(super) fn build_radio_menu(action: &str, items: &[(&str, &str)]) -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (item_label, target) in items {
+        let item = gio::MenuItem::new(Some(item_label), None);
+        item.set_action_and_target_value(Some(action), Some(&target.to_variant()));
+        menu.append_item(&item);
+    }
+    menu
+}
+
+pub(super) fn header_radio_menu_button(
+    icon: &str,
+    tooltip: &str,
+    model: &gio::Menu,
+) -> gtk::MenuButton {
+    let button = gtk::MenuButton::builder()
+        .icon_name(icon)
+        .tooltip_text(tooltip)
+        .build();
+    button.add_css_class("flat");
+    button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+    let model = model.clone();
+    button.set_create_popup_func(move |menu_btn| {
+        let popover = gtk::PopoverMenu::from_model(Some(&model));
+        menu_btn.set_popover(Some(&popover));
+    });
+    button
+}
+
 pub(super) fn remaining_auto_pages(loaded_pages: usize) -> usize {
     MAX_AUTO_PAGES.saturating_sub(loaded_pages)
 }
@@ -460,6 +565,38 @@ mod tests {
         assert_eq!(remaining_auto_pages(1), 19);
         assert_eq!(remaining_auto_pages(MAX_AUTO_PAGES), 0);
         assert_eq!(remaining_auto_pages(MAX_AUTO_PAGES + 5), 0);
+    }
+
+    #[test]
+    fn build_radio_menu_sets_labels_actions_and_string_targets() {
+        use adw::prelude::*;
+        use gtk::gio;
+
+        let menu = super::build_radio_menu(
+            "win.local-tab",
+            &[("全部歌曲", "tracks"), ("专辑", "albums")],
+        );
+        assert_eq!(menu.n_items(), 2);
+
+        for (index, (expected_label, expected_target)) in
+            [("全部歌曲", "tracks"), ("专辑", "albums")]
+                .into_iter()
+                .enumerate()
+        {
+            let idx = index as i32;
+            let label = menu
+                .item_attribute_value(idx, gio::MENU_ATTRIBUTE_LABEL, None)
+                .and_then(|v| v.get::<String>());
+            let action = menu
+                .item_attribute_value(idx, gio::MENU_ATTRIBUTE_ACTION, None)
+                .and_then(|v| v.get::<String>());
+            let target = menu
+                .item_attribute_value(idx, gio::MENU_ATTRIBUTE_TARGET, None)
+                .and_then(|v| v.get::<String>());
+            assert_eq!(label.as_deref(), Some(expected_label));
+            assert_eq!(action.as_deref(), Some("win.local-tab"));
+            assert_eq!(target.as_deref(), Some(expected_target));
+        }
     }
 
     #[test]

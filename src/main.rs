@@ -97,7 +97,7 @@ fn main() -> glib::ExitCode {
         });
         ui.window.present();
         ui.restore_account();
-        ui.open(catalog::Page::Liked, false);
+        ui.open(ui.home_page().to_page(), false);
         update::schedule_startup_check(&ui);
         active.replace(Some(ui));
     });

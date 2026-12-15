@@ -1,7 +1,7 @@
 //! 绑定窗口操作、快捷键、侧栏导航、搜索和滚动事件。
 
 use super::Ui;
-use crate::catalog::Page;
+use crate::catalog::{self, LocalTab, Page};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::rc::Rc;
@@ -99,6 +99,16 @@ impl Ui {
         ));
         self.window.add_action(&back_action);
 
+        let home_action = gio::SimpleAction::new("home", None);
+        home_action.connect_activate(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_, _| {
+                ui.go_home();
+            }
+        ));
+        self.window.add_action(&home_action);
+
         let lyrics_action = gio::SimpleAction::new("lyrics", None);
         lyrics_action.connect_activate(glib::clone!(
             #[weak(rename_to = ui)]
@@ -119,6 +129,82 @@ impl Ui {
         ));
         self.window.add_action(&play_mode_action);
 
+        self.music_hall_action.connect_activate(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |action, param| {
+                let Some(key) = param.and_then(|v| v.str()) else {
+                    return;
+                };
+                if action.state().as_ref().and_then(|v| v.str()) == Some(key) {
+                    return;
+                }
+                if let Ok(index) = key.parse::<usize>()
+                    && let Some(target) = catalog::music_hall_page(index)
+                {
+                    action.set_state(&key.to_variant());
+                    ui.open(target, false);
+                }
+            }
+        ));
+        self.window.add_action(&self.music_hall_action);
+
+        self.local_tab_action.connect_activate(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |action, param| {
+                let Some(key) = param.and_then(|v| v.str()) else {
+                    return;
+                };
+                if action.state().as_ref().and_then(|v| v.str()) == Some(key) {
+                    return;
+                }
+                if let Some(tab) = LocalTab::from_key(key) {
+                    action.set_state(&key.to_variant());
+                    ui.open(Page::Local { tab }, false);
+                }
+            }
+        ));
+        self.window.add_action(&self.local_tab_action);
+
+        self.local_sort_action.connect_activate(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |action, param| {
+                let Some(key) = param.and_then(|v| v.str()) else {
+                    return;
+                };
+                let sort = crate::settings::LocalSort::parse(key);
+                if ui.local_sort() == sort {
+                    return;
+                }
+                action.set_state(&sort.as_str().to_variant());
+                ui.set_local_sort(sort);
+                ui.apply_local_filter(&ui.active_local_filter());
+            }
+        ));
+        self.window.add_action(&self.local_sort_action);
+
+        self.liked_sort_action.connect_activate(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |action, param| {
+                let Some(key) = param.and_then(|v| v.str()) else {
+                    return;
+                };
+                let sort = crate::settings::LikedSort::parse(key);
+                if ui.liked_sort() == sort {
+                    return;
+                }
+                action.set_state(&sort.as_str().to_variant());
+                ui.set_liked_sort(sort);
+                if ui.location.borrow().0 == Page::Liked {
+                    ui.apply_liked_sort();
+                }
+            }
+        ));
+        self.window.add_action(&self.liked_sort_action);
+
         if app.lookup_action("quit").is_none() {
             let quit = gio::SimpleAction::new("quit", None);
             quit.connect_activate(glib::clone!(
@@ -135,6 +221,7 @@ impl Ui {
         app.set_accels_for_action("win.search", &["<Primary>f"]);
         app.set_accels_for_action("win.refresh", &["F5", "<Primary>r"]);
         app.set_accels_for_action("win.back", &["<Alt>Left"]);
+        app.set_accels_for_action("win.home", &["<Alt>Home"]);
         app.set_accels_for_action("win.lyrics", &["<Primary>l"]);
         app.set_accels_for_action("win.play-mode", &["<Primary>m"]);
         app.set_accels_for_action("app.quit", &["<Primary>q"]);
@@ -146,9 +233,21 @@ impl Ui {
                 move |bar| {
                     if bar.is_search_mode() {
                         ui.search.grab_focus();
+                    } else if ui.location.borrow().0.is_local() {
+                        ui.apply_local_filter("");
                     }
                 }
             ));
+
+        self.search.connect_search_changed(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |entry| {
+                if ui.location.borrow().0.is_local() && ui.search_bar.is_search_mode() {
+                    ui.apply_local_filter(&entry.text());
+                }
+            }
+        ));
 
         self.update_banner.connect_button_clicked(glib::clone!(
             #[weak(rename_to = ui)]
@@ -158,6 +257,13 @@ impl Ui {
             }
         ));
 
+        self.home.connect_clicked(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |_| {
+                ui.go_home();
+            }
+        ));
         self.back.connect_clicked(glib::clone!(
             #[weak(rename_to = ui)]
             self,
@@ -183,6 +289,10 @@ impl Ui {
             #[weak(rename_to = ui)]
             self,
             move |entry| {
+                if ui.location.borrow().0.is_local() {
+                    ui.apply_local_filter(&entry.text());
+                    return;
+                }
                 let keyword = entry.text().trim().to_owned();
                 if keyword.chars().count() > 60 {
                     ui.report("搜索关键词最多 60 个字符。");

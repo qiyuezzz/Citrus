@@ -56,6 +56,10 @@ button.media-card {
   padding: 6px 8px;
 }
 
+.track-duration {
+  margin-right: 2px;
+}
+
 gridview.ambient-track-list {
   background-color: transparent;
   padding: 0 18px;

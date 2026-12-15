@@ -24,7 +24,7 @@ impl Ui {
         {
             self.sidebar_pages
                 .iter()
-                .position(|target| *target == Page::Discover)
+                .position(|target| target.is_music_hall())
         } else {
             self.sidebar_pages.iter().position(|target| target == page)
         };

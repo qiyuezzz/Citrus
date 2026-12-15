@@ -11,13 +11,39 @@ use crate::{
         LocalPageSnapshot, LocalTrack, filter_cards, filter_local_tracks, shorten_home_path,
         sort_tracks,
     },
-    settings::LocalSort,
 };
 
 use super::{Ui, clear, clear_list, column, icon_button, label};
 
 impl Ui {
     pub(super) fn setup_local_tools(self: &Rc<Self>, page: &Page) {
+        let show_sort = matches!(
+            page,
+            Page::Local {
+                tab: LocalTab::Tracks
+            } | Page::LocalGroup { .. }
+        );
+        if show_sort {
+            self.local_sort_action
+                .set_state(&self.local_sort().as_str().to_variant());
+            let sort_btn = super::header_radio_menu_button(
+                "view-sort-ascending-symbolic",
+                "排序方式",
+                &self.local_sort_menu_model,
+            );
+            self.header_actions.append(&sort_btn);
+        }
+
+        if let Page::Local { tab } = page {
+            self.local_tab_action.set_state(&tab.key().to_variant());
+            let view_btn = super::header_radio_menu_button(
+                tab.icon(),
+                &format!("切换本地乐库视图（当前：{}）", tab.label()),
+                &self.local_tab_menu_model,
+            );
+            self.header_actions.append(&view_btn);
+        }
+
         let manage_btn = gtk::Button::builder()
             .icon_name("folder-symbolic")
             .tooltip_text("管理本地音乐文件夹")
@@ -33,132 +59,26 @@ impl Ui {
         ));
         self.header_actions.append(&manage_btn);
         self.header_actions.set_visible(true);
-
-        self.tools.set_hexpand(true);
-
-        if let Page::Local { tab } = page {
-            let current_tab = *tab;
-            let labels = LocalTab::ALL.map(LocalTab::label);
-            let dropdown = gtk::DropDown::from_strings(&labels);
-            let selected = LocalTab::ALL
-                .iter()
-                .position(|t| *t == current_tab)
-                .unwrap_or(0) as u32;
-            dropdown.set_selected(selected);
-            dropdown.update_property(&[gtk::accessible::Property::Label("切换本地乐库视图")]);
-            dropdown.connect_selected_notify(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
-                move |dd| {
-                    if let Some(&target_tab) = LocalTab::ALL.get(dd.selected() as usize)
-                        && target_tab != current_tab
-                    {
-                        ui.open(Page::Local { tab: target_tab }, false);
-                    }
-                }
-            ));
-            self.tools.append(&dropdown);
-        }
-
-        let filter_entry = gtk::SearchEntry::builder()
-            .placeholder_text("筛选…")
-            .width_chars(6)
-            .hexpand(true)
-            .build();
-        filter_entry.update_property(&[gtk::accessible::Property::Label("筛选当前本地列表")]);
-        filter_entry.connect_search_changed(glib::clone!(
-            #[weak(rename_to = ui)]
-            self,
-            move |entry| {
-                ui.apply_local_filter(&entry.text());
-            }
-        ));
-        self.tools.append(&filter_entry);
-
-        let show_sort = matches!(
-            page,
-            Page::Local {
-                tab: LocalTab::Tracks
-            } | Page::LocalGroup { .. }
-        );
-        if show_sort {
-            let sort_btn = gtk::MenuButton::builder()
-                .icon_name("view-sort-ascending-symbolic")
-                .tooltip_text("排序方式")
-                .build();
-            sort_btn.add_css_class("flat");
-            sort_btn.update_property(&[gtk::accessible::Property::Label("排序方式")]);
-            sort_btn.set_create_popup_func(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
-                #[weak]
-                filter_entry,
-                move |menu_btn| {
-                    let menu_box = column(2);
-                    menu_box.add_css_class("track-action-menu");
-                    let popover = gtk::Popover::builder().child(&menu_box).build();
-                    let current = ui.local_sort();
-                    for sort in LocalSort::ALL {
-                        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                        let check = gtk::Image::from_icon_name("object-select-symbolic");
-                        check.set_opacity(if sort == current { 1.0 } else { 0.0 });
-                        row.append(&check);
-                        row.append(&label(sort.label(), "body"));
-                        let item_btn = gtk::Button::builder().child(&row).build();
-                        item_btn.add_css_class("flat");
-                        item_btn.add_css_class("track-action-item");
-                        item_btn.connect_clicked(glib::clone!(
-                            #[weak]
-                            ui,
-                            #[weak]
-                            popover,
-                            #[weak]
-                            filter_entry,
-                            move |_| {
-                                popover.popdown();
-                                if ui.local_sort() != sort {
-                                    ui.set_local_sort(sort);
-                                    ui.apply_local_filter(&filter_entry.text());
-                                }
-                            }
-                        ));
-                        menu_box.append(&item_btn);
-                    }
-                    menu_btn.set_popover(Some(&popover));
-                }
-            ));
-            self.tools.append(&sort_btn);
-        }
     }
 
-    pub(super) fn update_local_snapshot_and_subtitle(&self, page: &Page, content: &Content) {
+    pub(super) fn update_local_snapshot(&self, page: &Page, content: &Content) {
         let all = self.local_library.snapshot_tracks();
         match page {
             Page::Local {
                 tab: LocalTab::Tracks,
             } => {
-                self.window_title
-                    .set_subtitle(&format!("{} 首歌曲", content.tracks.len()));
                 self.local_snapshot.replace(Some(LocalPageSnapshot::Tracks {
                     tracks: all,
                     album_order: false,
                 }));
             }
-            Page::Local { tab } => {
-                self.window_title.set_subtitle(&format!(
-                    "{} {}",
-                    content.cards.len(),
-                    card_unit(*tab)
-                ));
+            Page::Local { .. } => {
                 self.local_snapshot.replace(Some(LocalPageSnapshot::Cards {
-                    tab: *tab,
                     cards: content.cards.clone(),
                 }));
             }
             Page::LocalGroup { tab, key, .. } => {
                 let tracks = crate::local::group_tracks(&all, *tab, key, self.local_sort());
-                self.window_title
-                    .set_subtitle(&format!("{} 首歌曲", content.tracks.len()));
                 self.local_snapshot.replace(Some(LocalPageSnapshot::Tracks {
                     tracks,
                     album_order: *tab == LocalTab::Albums,
@@ -168,7 +88,15 @@ impl Ui {
         }
     }
 
-    fn apply_local_filter(self: &Rc<Self>, query: &str) {
+    pub(super) fn active_local_filter(&self) -> String {
+        if self.search_bar.is_search_mode() {
+            self.search.text().to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    pub(super) fn apply_local_filter(self: &Rc<Self>, query: &str) {
         let Some(snapshot) = self.local_snapshot.borrow().clone() else {
             return;
         };
@@ -181,12 +109,6 @@ impl Ui {
             } => {
                 let mut filtered = filter_local_tracks(&tracks, trimmed);
                 sort_tracks(&mut filtered, self.local_sort(), album_order);
-                let subtitle = if trimmed.is_empty() {
-                    format!("{} 首歌曲", filtered.len())
-                } else {
-                    format!("显示 {} / {} 首歌曲", filtered.len(), tracks.len())
-                };
-                self.window_title.set_subtitle(&subtitle);
 
                 if filtered.is_empty() {
                     self.track_list.replace(None);
@@ -207,15 +129,8 @@ impl Ui {
                     self.tracks(filtered.iter().map(LocalTrack::to_track).collect());
                 }
             }
-            LocalPageSnapshot::Cards { tab, cards } => {
+            LocalPageSnapshot::Cards { cards } => {
                 let filtered = filter_cards(&cards, trimmed);
-                let unit = card_unit(tab);
-                let subtitle = if trimmed.is_empty() {
-                    format!("{} {unit}", filtered.len())
-                } else {
-                    format!("显示 {} / {} {unit}", filtered.len(), cards.len())
-                };
-                self.window_title.set_subtitle(&subtitle);
 
                 self.track_list.replace(None);
                 self.card_grid.replace(None);
@@ -580,15 +495,6 @@ impl Ui {
                 ui.reload();
             }
         });
-    }
-}
-
-fn card_unit(tab: LocalTab) -> &'static str {
-    match tab {
-        LocalTab::Albums => "张专辑",
-        LocalTab::Artists => "位歌手",
-        LocalTab::Folders => "个文件夹",
-        LocalTab::Tracks => "首歌曲",
     }
 }
 

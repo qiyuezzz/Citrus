@@ -1,8 +1,7 @@
 //! 管理页面历史、登录提示、首屏请求及加载结果展示。后续翻页见 `pagination`。
 
 use super::{Location, Ui, clear};
-use crate::catalog;
-use crate::catalog::{Content, Page};
+use crate::catalog::{self, Content, LocalTab, Page};
 use adw::prelude::*;
 use gtk::glib;
 use std::rc::Rc;
@@ -29,6 +28,9 @@ impl Ui {
 
     pub fn reload(self: &Rc<Self>) {
         let current = self.location.borrow().clone();
+        if current.0 == Page::Liked {
+            self.liked_snapshot.replace(None);
+        }
         self.load(current);
     }
 
@@ -39,7 +41,7 @@ impl Ui {
 
     pub(super) fn load(self: &Rc<Self>, location: Location) {
         let (page, cursor) = location.clone();
-        self.location.replace(location);
+        let (previous_page, _) = self.location.replace(location);
         // 刷新同一页也会产生新编号，仅比较页面类型无法识别先发后到的响应。
         let request = self.view_request.get() + 1;
         self.view_request.set(request);
@@ -59,6 +61,14 @@ impl Ui {
         self.track_list.replace(None);
         self.card_grid.replace(None);
         self.local_snapshot.replace(None);
+        self.search
+            .set_placeholder_text(Some(search_placeholder(&page)));
+        if page.is_local() || (previous_page.is_local() && !matches!(page, Page::Search { .. })) {
+            self.search_bar.set_search_mode(false);
+            if !self.search.text().is_empty() {
+                self.search.set_text("");
+            }
+        }
         self.next_cursor.set(None);
         if self.results_clamp.parent().is_none() {
             self.scroll.set_child(Some(&self.results_clamp));
@@ -106,22 +116,18 @@ impl Ui {
             }
             self.tools.append(&switcher);
         } else if let Some(current_idx) = page.music_hall_tab_index() {
-            let dropdown = gtk::DropDown::from_strings(&catalog::MUSIC_HALL_LABELS);
-            dropdown.set_selected(current_idx as u32);
-            dropdown.update_property(&[gtk::accessible::Property::Label("切换乐馆视图")]);
-            dropdown.connect_selected_notify(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
-                move |dd| {
-                    let selected = dd.selected() as usize;
-                    if selected != current_idx
-                        && let Some(target) = catalog::music_hall_page(selected)
-                    {
-                        ui.open(target, false);
-                    }
-                }
-            ));
-            self.tools.append(&dropdown);
+            self.music_hall_action
+                .set_state(&current_idx.to_string().to_variant());
+            let menu_btn = super::header_radio_menu_button(
+                catalog::music_hall_icon(current_idx),
+                &format!(
+                    "切换乐馆分类（当前：{}）",
+                    catalog::MUSIC_HALL_LABELS[current_idx]
+                ),
+                &self.music_hall_menu_model,
+            );
+            self.header_actions.append(&menu_btn);
+            self.header_actions.set_visible(true);
             if let Page::Singers { area, sex, index } = page {
                 let (cur_area, cur_sex, cur_index) = (area, sex, index);
                 self.tools.append(&singer_filter_dropdown(
@@ -160,6 +166,17 @@ impl Ui {
             }
         } else if page.is_local() {
             self.setup_local_tools(&page);
+        } else if page == Page::Liked && self.credential().is_some() {
+            let current_sort = self.liked_sort();
+            self.liked_sort_action
+                .set_state(&current_sort.as_str().to_variant());
+            let sort_btn = super::header_radio_menu_button(
+                "view-sort-ascending-symbolic",
+                "排序方式",
+                &self.liked_sort_menu_model,
+            );
+            self.header_actions.append(&sort_btn);
+            self.header_actions.set_visible(true);
         } else if let Page::Playlist { id, dir_id, .. } = &page
             && self.credential().is_some()
         {
@@ -259,10 +276,29 @@ impl Ui {
         self.content_stack.set_visible_child_name("status");
     }
 
-    pub(super) fn render(self: &Rc<Self>, page: &Page, content: Content) {
+    pub(super) fn render(self: &Rc<Self>, page: &Page, mut content: Content) {
+        if *page == Page::Liked {
+            if content.next.is_none() {
+                self.liked_snapshot.replace(Some(super::LikedSnapshot {
+                    account_epoch: self.account_epoch(),
+                    tracks: content.tracks.clone(),
+                    partial: content.partial,
+                }));
+            }
+            catalog::sort_liked_tracks(&mut content.tracks, self.liked_sort());
+        }
         let has_content = !content.cards.is_empty() || !content.tracks.is_empty();
         if page.is_local() && has_content {
-            self.update_local_snapshot_and_subtitle(page, &content);
+            self.update_local_snapshot(page, &content);
+            let query = self.active_local_filter();
+            if !query.trim().is_empty() {
+                self.apply_local_filter(&query);
+                self.sync_sub_header();
+                self.banner.set_revealed(content.partial);
+                self.next_cursor.set(content.next);
+                self.content_stack.set_visible_child_name("content");
+                return;
+            }
         }
         if !content.cards.is_empty() {
             self.cards(content.cards, &self.results);
@@ -298,6 +334,44 @@ impl Ui {
             }
         }
     }
+
+    pub(super) fn apply_liked_sort(self: &Rc<Self>) {
+        let epoch = self.account_epoch();
+        let cached = self
+            .liked_snapshot
+            .borrow()
+            .as_ref()
+            .filter(|s| s.account_epoch == epoch)
+            .map(|s| (s.tracks.clone(), s.partial));
+        let Some((mut tracks, partial)) = cached else {
+            self.reload();
+            return;
+        };
+        catalog::sort_liked_tracks(&mut tracks, self.liked_sort());
+        self.view_request.set(self.view_request.get() + 1);
+        self.track_list.replace(None);
+        self.next_cursor.set(None);
+        self.loading_more.set(false);
+        clear(&self.results);
+        clear(&self.footer);
+        self.footer.set_visible(false);
+        self.banner.set_revealed(partial);
+        if self.results_clamp.parent().is_none() {
+            self.scroll.set_child(Some(&self.results_clamp));
+        }
+        self.scroll.vadjustment().set_value(0.0);
+        if tracks.is_empty() {
+            self.show_status(
+                "folder-music-symbolic",
+                "这里暂时没有内容",
+                "换个关键词或稍后再试。",
+                None::<&gtk::Widget>,
+            );
+        } else {
+            self.tracks(tracks);
+            self.content_stack.set_visible_child_name("content");
+        }
+    }
 }
 
 fn singer_filter_dropdown(
@@ -329,4 +403,67 @@ fn singer_filter_dropdown(
         }
     ));
     dropdown
+}
+
+fn search_placeholder(page: &Page) -> &'static str {
+    match page {
+        Page::Local {
+            tab: LocalTab::Tracks,
+        }
+        | Page::LocalGroup { .. } => "搜索本地歌曲、歌手或专辑",
+        Page::Local {
+            tab: LocalTab::Albums,
+        } => "搜索本地专辑或歌手",
+        Page::Local {
+            tab: LocalTab::Artists,
+        } => "搜索本地歌手",
+        Page::Local {
+            tab: LocalTab::Folders,
+        } => "搜索本地文件夹",
+        _ => "搜索歌曲、歌手或歌单",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_placeholder;
+    use crate::catalog::{LocalTab, Page};
+
+    #[test]
+    fn picks_contextual_search_placeholder_for_local_and_online_pages() {
+        assert_eq!(
+            search_placeholder(&Page::Local {
+                tab: LocalTab::Tracks,
+            }),
+            "搜索本地歌曲、歌手或专辑"
+        );
+        assert_eq!(
+            search_placeholder(&Page::Local {
+                tab: LocalTab::Albums,
+            }),
+            "搜索本地专辑或歌手"
+        );
+        assert_eq!(
+            search_placeholder(&Page::Local {
+                tab: LocalTab::Artists,
+            }),
+            "搜索本地歌手"
+        );
+        assert_eq!(
+            search_placeholder(&Page::Local {
+                tab: LocalTab::Folders,
+            }),
+            "搜索本地文件夹"
+        );
+        assert_eq!(
+            search_placeholder(&Page::LocalGroup {
+                tab: LocalTab::Albums,
+                key: "a".into(),
+                title: "A".into(),
+            }),
+            "搜索本地歌曲、歌手或专辑"
+        );
+        assert_eq!(search_placeholder(&Page::Liked), "搜索歌曲、歌手或歌单");
+        assert_eq!(search_placeholder(&Page::Charts), "搜索歌曲、歌手或歌单");
+    }
 }

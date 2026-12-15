@@ -29,11 +29,38 @@ impl LocalTab {
             Self::Folders => "文件夹",
         }
     }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Tracks => "tracks",
+            Self::Albums => "albums",
+            Self::Artists => "artists",
+            Self::Folders => "folders",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "tracks" => Some(Self::Tracks),
+            "albums" => Some(Self::Albums),
+            "artists" => Some(Self::Artists),
+            "folders" => Some(Self::Folders),
+            _ => None,
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Tracks => "audio-x-generic-symbolic",
+            Self::Albums => "media-optical-symbolic",
+            Self::Artists => "avatar-default-symbolic",
+            Self::Folders => "folder-music-symbolic",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Page {
-    Discover,
     Search {
         keyword: String,
         playlists: bool,
@@ -52,7 +79,6 @@ pub enum Page {
         mid: String,
         name: String,
     },
-    Radios,
     Liked,
     Local {
         tab: LocalTab,
@@ -110,7 +136,7 @@ pub struct Content {
     pub partial: bool,
 }
 
-pub const MUSIC_HALL_LABELS: [&str; 5] = ["精选", "排行", "歌手", "分类歌单", "新歌"];
+pub const MUSIC_HALL_LABELS: [&str; 4] = ["排行", "歌手", "分类歌单", "新歌"];
 
 pub const SINGER_AREAS: &[(i64, &str)] = &[
     (-100, "全部地区"),
@@ -156,16 +182,25 @@ pub const SINGER_INDEXES: &[(i64, &str)] = &[
 
 pub fn music_hall_page(index: usize) -> Option<Page> {
     match index {
-        0 => Some(Page::Discover),
-        1 => Some(Page::Charts),
-        2 => Some(Page::Singers {
+        0 => Some(Page::Charts),
+        1 => Some(Page::Singers {
             area: -100,
             sex: -100,
             index: -100,
         }),
-        3 => Some(Page::Categories),
-        4 => Some(Page::NewSongs),
+        2 => Some(Page::Categories),
+        3 => Some(Page::NewSongs),
         _ => None,
+    }
+}
+
+pub fn music_hall_icon(index: usize) -> &'static str {
+    match index {
+        0 => "view-list-ordered-symbolic",
+        1 => "avatar-default-symbolic",
+        2 => "view-grid-symbolic",
+        3 => "audio-x-generic-symbolic",
+        _ => "view-grid-symbolic",
     }
 }
 
@@ -177,34 +212,24 @@ impl Page {
     pub fn is_music_hall(&self) -> bool {
         matches!(
             self,
-            Self::Discover
-                | Self::Charts
-                | Self::Singers { .. }
-                | Self::Categories
-                | Self::NewSongs
+            Self::Charts | Self::Singers { .. } | Self::Categories | Self::NewSongs
         )
     }
 
     pub fn music_hall_tab_index(&self) -> Option<usize> {
         match self {
-            Self::Discover => Some(0),
-            Self::Charts => Some(1),
-            Self::Singers { .. } => Some(2),
-            Self::Categories => Some(3),
-            Self::NewSongs => Some(4),
+            Self::Charts => Some(0),
+            Self::Singers { .. } => Some(1),
+            Self::Categories => Some(2),
+            Self::NewSongs => Some(3),
             _ => None,
         }
     }
 
     pub fn title(&self) -> &str {
         match self {
-            Self::Discover
-            | Self::Charts
-            | Self::Singers { .. }
-            | Self::Categories
-            | Self::NewSongs => "乐馆",
+            Self::Charts | Self::Singers { .. } | Self::Categories | Self::NewSongs => "乐馆",
             Self::Search { .. } => "搜索结果",
-            Self::Radios => "电台",
             Self::Liked => "收藏列表",
             Self::Local { .. } => "本地音乐",
             Self::Daily => "每日 30 首",
@@ -276,7 +301,6 @@ pub async fn load(
     let client = api.client_for(credential)?;
 
     match page {
-        Page::Discover => discovery::discover(&client).await,
         Page::Search {
             keyword,
             playlists: false,
@@ -295,7 +319,6 @@ pub async fn load(
             discovery::singers(&client, cursor, *area, *sex, *index).await
         }
         Page::Singer { mid, .. } => discovery::singer_songs(api, &client, cursor, mid).await,
-        Page::Radios => discovery::radios(&client).await,
         Page::Liked => library::liked(api, &client, cursor, credential).await,
         Page::Daily => recommendations::daily(api, &client, credential).await,
         Page::Guess => recommendations::guess(api, &client, cursor, credential).await,
@@ -303,6 +326,54 @@ pub async fn load(
         Page::Playlist { id, dir_id, .. } => {
             library::playlist(api, &client, cursor, credential, id, *dir_id).await
         }
+    }
+}
+
+pub async fn load_all_liked(api: &Api, credential: Option<&Credential>) -> Result<Content> {
+    let client = api.client_for(credential)?;
+    library::liked_all(api, &client, credential).await
+}
+
+pub fn sort_liked_tracks(tracks: &mut [Track], sort: crate::settings::LikedSort) {
+    use crate::settings::LikedSort;
+    match sort {
+        LikedSort::Default => {}
+        LikedSort::Oldest => tracks.reverse(),
+        LikedSort::Title => tracks.sort_by(|a, b| {
+            (a.title.to_lowercase(), a.artist.to_lowercase(), &a.mid).cmp(&(
+                b.title.to_lowercase(),
+                b.artist.to_lowercase(),
+                &b.mid,
+            ))
+        }),
+        LikedSort::Artist => tracks.sort_by(|a, b| {
+            (
+                a.artist.trim().is_empty(),
+                a.artist.to_lowercase(),
+                a.title.to_lowercase(),
+                &a.mid,
+            )
+                .cmp(&(
+                    b.artist.trim().is_empty(),
+                    b.artist.to_lowercase(),
+                    b.title.to_lowercase(),
+                    &b.mid,
+                ))
+        }),
+        LikedSort::Album => tracks.sort_by(|a, b| {
+            (
+                a.album.trim().is_empty(),
+                a.album.to_lowercase(),
+                a.title.to_lowercase(),
+                &a.mid,
+            )
+                .cmp(&(
+                    b.album.trim().is_empty(),
+                    b.album.to_lowercase(),
+                    b.title.to_lowercase(),
+                    &b.mid,
+                ))
+        }),
     }
 }
 
@@ -414,7 +485,67 @@ mod tests {
             assert!(page.is_music_hall());
             assert_eq!(page.music_hall_tab_index(), Some(idx));
             assert_eq!(page.title(), "乐馆");
+            assert!(!music_hall_icon(idx).is_empty());
         }
         assert!(music_hall_page(MUSIC_HALL_LABELS.len()).is_none());
+        assert_eq!(music_hall_icon(99), "view-grid-symbolic");
+    }
+
+    #[test]
+    fn local_tabs_key_roundtrip_and_icons() {
+        for tab in LocalTab::ALL {
+            assert_eq!(LocalTab::from_key(tab.key()), Some(tab));
+            assert!(!tab.icon().is_empty());
+        }
+        assert_eq!(LocalTab::from_key("unknown"), None);
+    }
+
+    #[test]
+    fn sorts_liked_tracks_deterministically_for_all_modes() {
+        use crate::settings::LikedSort;
+
+        let make = |mid: &str, title: &str, artist: &str, album: &str| Track {
+            mid: mid.into(),
+            id: None,
+            song_type: 0,
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            seconds: 180,
+            thumbnail: String::new(),
+            cover: String::new(),
+            local_path: None,
+        };
+
+        let base = vec![
+            make("m1", "zeta", "Bob", ""),
+            make("m2", "Alpha", "", "Beta"),
+            make("m3", "beta", "alice", "alpha"),
+        ];
+
+        let mut default_sorted = base.clone();
+        sort_liked_tracks(&mut default_sorted, LikedSort::Default);
+        let default_mids: Vec<_> = default_sorted.iter().map(|t| t.mid.as_str()).collect();
+        assert_eq!(default_mids, ["m1", "m2", "m3"]);
+
+        let mut oldest = base.clone();
+        sort_liked_tracks(&mut oldest, LikedSort::Oldest);
+        let oldest_mids: Vec<_> = oldest.iter().map(|t| t.mid.as_str()).collect();
+        assert_eq!(oldest_mids, ["m3", "m2", "m1"]);
+
+        let mut by_title = base.clone();
+        sort_liked_tracks(&mut by_title, LikedSort::Title);
+        let title_mids: Vec<_> = by_title.iter().map(|t| t.mid.as_str()).collect();
+        assert_eq!(title_mids, ["m2", "m3", "m1"]);
+
+        let mut by_artist = base.clone();
+        sort_liked_tracks(&mut by_artist, LikedSort::Artist);
+        let artist_mids: Vec<_> = by_artist.iter().map(|t| t.mid.as_str()).collect();
+        assert_eq!(artist_mids, ["m3", "m1", "m2"]);
+
+        let mut by_album = base;
+        sort_liked_tracks(&mut by_album, LikedSort::Album);
+        let album_mids: Vec<_> = by_album.iter().map(|t| t.mid.as_str()).collect();
+        assert_eq!(album_mids, ["m3", "m2", "m1"]);
     }
 }

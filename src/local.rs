@@ -104,7 +104,6 @@ pub enum LocalPageSnapshot {
         album_order: bool,
     },
     Cards {
-        tab: LocalTab,
         cards: Vec<Card>,
     },
 }

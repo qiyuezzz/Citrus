@@ -10,12 +10,32 @@ use std::rc::Rc;
 impl Ui {
     pub fn sync_liked_page_track(self: &Rc<Self>, track: &Track, liked: bool) {
         self.invalidate_queue_scan(None);
+        let epoch = self.account_epoch();
+        let has_snapshot = {
+            let mut slot = self.liked_snapshot.borrow_mut();
+            if let Some(snapshot) = slot.as_mut().filter(|s| s.account_epoch == epoch) {
+                if liked {
+                    if !snapshot.tracks.iter().any(|t| t.mid == track.mid) {
+                        snapshot.tracks.insert(0, track.clone());
+                    }
+                } else {
+                    snapshot.tracks.retain(|t| t.mid != track.mid);
+                }
+                true
+            } else {
+                false
+            }
+        };
         let (page, cursor) = self.location.borrow().clone();
         if page != Page::Liked {
             return;
         }
         if !liked {
             self.remove_visible_track(&track.mid, false);
+            return;
+        }
+        if self.liked_sort() != crate::settings::LikedSort::Default && has_snapshot {
+            self.apply_liked_sort();
             return;
         }
         let Some(model) = self.track_model() else {
@@ -165,8 +185,21 @@ impl Ui {
         words.append(&name);
         words.append(&artist);
 
+        let duration = gtk::Label::builder()
+            .xalign(1.0)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Center)
+            .single_line_mode(true)
+            .visible(false)
+            .build();
+        duration.add_css_class("caption");
+        duration.add_css_class("dim-label");
+        duration.add_css_class("numeric");
+        duration.add_css_class("track-duration");
+
         line.append(&cover);
         line.append(&words);
+        line.append(&duration);
         if self.credential().is_some()
             && let Page::Playlist {
                 id,
@@ -242,6 +275,8 @@ impl Ui {
         item.connect_item_notify(move |item| {
             let Some(ui) = weak.upgrade() else { return };
             let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
+                duration.set_text("");
+                duration.set_visible(false);
                 current.borrow().set_paintable(None::<&gtk::gdk::Texture>);
                 return;
             };
@@ -249,6 +284,13 @@ impl Ui {
             name.set_text(&track.title);
             name.set_tooltip_text(Some(&track.title));
             artist.set_text(&track.artist);
+            if track.seconds > 0 {
+                duration.set_text(&crate::catalog::time(track.seconds));
+                duration.set_visible(true);
+            } else {
+                duration.set_text("");
+                duration.set_visible(false);
+            }
             let picture = gtk::Picture::builder()
                 .can_shrink(true)
                 .content_fit(gtk::ContentFit::Cover)
