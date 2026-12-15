@@ -1,7 +1,6 @@
 //! 构建卡片和歌曲列表，维护行与曲目的对应关系，并把用户选择交给播放队列。
 
 use super::{QueueFeed, TrackListView, Ui, artwork_box, column, label};
-use crate::catalog;
 use crate::catalog::{Card, Page, Track};
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -71,13 +70,18 @@ impl Ui {
             self.shortcut_grid(cards, container);
             return;
         }
+        let max_cols = if self.location.borrow().0 == Page::Categories {
+            4
+        } else {
+            5
+        };
         let grid = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .homogeneous(true)
             .min_children_per_line(2)
-            .max_children_per_line(4)
-            .column_spacing(12)
-            .row_spacing(12)
+            .max_children_per_line(max_cols)
+            .column_spacing(10)
+            .row_spacing(10)
             .build();
         grid.add_css_class("card-grid");
         self.append_cards(&grid, cards);
@@ -163,29 +167,30 @@ impl Ui {
     }
 
     pub(super) fn append_cards(self: &Rc<Self>, grid: &gtk::FlowBox, cards: Vec<Card>) {
+        let adapt_ratio = self.location.borrow().0 == Page::Categories;
         for card in cards {
             let button = gtk::Button::new();
             button.add_css_class("card");
             button.add_css_class("media-card");
             let content = column(8);
-            let cover = artwork_box(card.icon, 148);
-            cover.0.set_size_request(116, 148);
-            cover.0.set_hexpand(true);
-            content.append(&cover.0);
+            let (cover, picture) = super::widgets::card_artwork_box(card.icon, adapt_ratio);
+            content.append(&cover);
             let title = label(&card.title, "heading");
             title.set_width_chars(1);
-            title.set_max_width_chars(14);
+            title.set_max_width_chars(10);
+            title.set_hexpand(true);
             content.append(&title);
             if !card.subtitle.is_empty() {
                 let sub = label(&card.subtitle, "caption");
                 sub.add_css_class("dim-label");
                 sub.set_width_chars(1);
-                sub.set_max_width_chars(14);
+                sub.set_max_width_chars(10);
+                sub.set_hexpand(true);
                 content.append(&sub);
             }
             button.set_child(Some(&content));
             if !card.cover.is_empty() {
-                self.artwork(card.cover, &cover.1);
+                self.artwork(card.cover, &picture);
             }
             button.set_tooltip_text(Some(&card.title));
             let target = card.target;
@@ -204,13 +209,6 @@ impl Ui {
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         line.set_width_request(220);
         line.add_css_class("track-row");
-
-        let number = label("", "caption");
-        number.add_css_class("dim-label");
-        number.add_css_class("numeric");
-        number.set_width_chars(3);
-        number.set_max_width_chars(3);
-        number.set_xalign(1.0);
 
         let (cover, picture) = artwork_box("audio-x-generic-symbolic", 36);
         cover.set_size_request(36, 36);
@@ -248,17 +246,8 @@ impl Ui {
         words.append(&name);
         words.append(&artist);
 
-        let duration = label("", "caption");
-        duration.add_css_class("dim-label");
-        duration.add_css_class("numeric");
-        duration.set_width_chars(4);
-        duration.set_max_width_chars(5);
-        duration.set_xalign(1.0);
-
-        line.append(&number);
         line.append(&cover);
         line.append(&words);
-        line.append(&duration);
         if self.credential().is_some()
             && let Page::Playlist {
                 id,
@@ -328,12 +317,6 @@ impl Ui {
             line.append(&action);
         }
         item.set_child(Some(&line));
-        item.connect_position_notify(move |item| {
-            let pos = item.position();
-            if pos != gtk::INVALID_LIST_POSITION {
-                number.set_text(&format!("{:02}", u64::from(pos) + 1));
-            }
-        });
         // 单元格复用时换掉图片，让旧下载的弱引用失效。
         let current = RefCell::new(picture);
         let weak = Rc::downgrade(self);
@@ -347,12 +330,6 @@ impl Ui {
             name.set_text(&track.title);
             name.set_tooltip_text(Some(&track.title));
             artist.set_text(&track.artist);
-            let time = if track.seconds == 0 {
-                "—".into()
-            } else {
-                catalog::time(track.seconds)
-            };
-            duration.set_text(&time);
             let picture = gtk::Picture::builder()
                 .can_shrink(true)
                 .content_fit(gtk::ContentFit::Cover)
@@ -546,7 +523,6 @@ mod tests {
             false
         }
         assert!(contains(grid.upcast_ref(), "Song 1"));
-        assert!(contains(grid.upcast_ref(), "01"));
         ui.next_cursor.set(Some(2000));
         ui.sync_liked_page_track(&track(1), false);
         assert_eq!(ui.next_cursor.get(), Some(1999));
