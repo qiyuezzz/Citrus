@@ -65,11 +65,7 @@ impl Ui {
         }
     }
 
-    pub(super) fn cards(self: &Rc<Self>, cards: Vec<Card>, container: &gtk::Box, shortcuts: bool) {
-        if shortcuts {
-            self.shortcut_grid(cards, container);
-            return;
-        }
+    pub(super) fn cards(self: &Rc<Self>, cards: Vec<Card>, container: &gtk::Box) {
         let max_cols = if self.location.borrow().0 == Page::Categories {
             4
         } else {
@@ -87,83 +83,6 @@ impl Ui {
         self.append_cards(&grid, cards);
         container.append(&grid);
         self.card_grid.replace(Some(grid));
-    }
-
-    fn shortcut_grid(self: &Rc<Self>, cards: Vec<Card>, container: &gtk::Box) {
-        let grid = gtk::Grid::builder()
-            .column_homogeneous(true)
-            .row_homogeneous(true)
-            .column_spacing(12)
-            .row_spacing(12)
-            .hexpand(true)
-            .build();
-        grid.add_css_class("shortcut-grid");
-
-        for (index, card) in cards.into_iter().enumerate() {
-            let button = gtk::Button::new();
-            button.add_css_class("card");
-            button.add_css_class("shortcut-tile");
-            button.set_hexpand(true);
-
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            row.set_valign(gtk::Align::Center);
-
-            let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            badge.add_css_class("shortcut-icon");
-            badge.set_size_request(38, 38);
-            badge.set_hexpand(false);
-            badge.set_vexpand(false);
-            badge.set_halign(gtk::Align::Start);
-            badge.set_valign(gtk::Align::Center);
-
-            let icon = gtk::Image::from_icon_name(card.icon);
-            icon.set_pixel_size(18);
-            icon.set_hexpand(true);
-            icon.set_halign(gtk::Align::Center);
-            icon.set_valign(gtk::Align::Center);
-            badge.append(&icon);
-
-            let text_col = column(2);
-            text_col.set_hexpand(true);
-            text_col.set_valign(gtk::Align::Center);
-            let title = label(&card.title, "heading");
-            title.set_width_chars(1);
-            title.set_hexpand(true);
-            text_col.append(&title);
-            if !card.subtitle.is_empty() {
-                let sub = label(&card.subtitle, "caption");
-                sub.add_css_class("dim-label");
-                sub.set_width_chars(1);
-                sub.set_hexpand(true);
-                text_col.append(&sub);
-            }
-
-            let arrow = gtk::Image::from_icon_name("go-next-symbolic");
-            arrow.add_css_class("dim-label");
-            arrow.set_valign(gtk::Align::Center);
-            arrow.set_hexpand(false);
-
-            row.append(&badge);
-            row.append(&text_col);
-            row.append(&arrow);
-            button.set_child(Some(&row));
-            button.set_tooltip_text(Some(&card.title));
-
-            let target = card.target;
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
-                move |_| {
-                    ui.open(target.clone(), true);
-                }
-            ));
-
-            let col = (index % 2) as i32;
-            let grid_row = (index / 2) as i32;
-            grid.attach(&button, col, grid_row, 1, 1);
-        }
-
-        container.append(&grid);
     }
 
     pub(super) fn append_cards(self: &Rc<Self>, grid: &gtk::FlowBox, cards: Vec<Card>) {

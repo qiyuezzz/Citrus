@@ -111,7 +111,7 @@ impl Ui {
 
         let sidebar_items = [
             (Page::Discover, "view-grid-symbolic"),
-            (Page::Charts, "view-list-ordered-symbolic"),
+            (Page::Radios, "network-wireless-symbolic"),
             (Page::Liked, "starred-symbolic"),
             (Page::Daily, "x-office-calendar-symbolic"),
             (Page::Guess, "audio-headphones-symbolic"),

@@ -12,7 +12,18 @@ use std::rc::Rc;
 
 impl Ui {
     pub(super) fn sync_sidebar_selection(&self, page: &Page) {
-        if let Some(index) = self.sidebar_pages.iter().position(|target| target == page) {
+        let selected = if page.is_music_hall()
+            || matches!(
+                page,
+                Page::Chart(..) | Page::Category(..) | Page::Singer { .. }
+            ) {
+            self.sidebar_pages
+                .iter()
+                .position(|target| *target == Page::Discover)
+        } else {
+            self.sidebar_pages.iter().position(|target| target == page)
+        };
+        if let Some(index) = selected {
             let row = self.sidebar_list.row_at_index(index as i32);
             self.sidebar_list.select_row(row.as_ref());
         } else {

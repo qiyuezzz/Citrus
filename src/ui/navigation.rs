@@ -1,6 +1,6 @@
 //! 管理页面历史、登录提示、首屏请求及加载结果展示。后续翻页见 `pagination`。
 
-use super::{Location, Ui, clear, label};
+use super::{Location, Ui, clear};
 use crate::catalog;
 use crate::catalog::{Content, Page};
 use adw::prelude::*;
@@ -102,6 +102,59 @@ impl Ui {
                 switcher.append(button);
             }
             self.tools.append(&switcher);
+        } else if let Some(current_idx) = page.music_hall_tab_index() {
+            let dropdown = gtk::DropDown::from_strings(&catalog::MUSIC_HALL_LABELS);
+            dropdown.set_selected(current_idx as u32);
+            dropdown.update_property(&[gtk::accessible::Property::Label("切换乐馆视图")]);
+            dropdown.connect_selected_notify(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                move |dd| {
+                    let selected = dd.selected() as usize;
+                    if selected != current_idx
+                        && let Some(target) = catalog::music_hall_page(selected)
+                    {
+                        ui.open(target, false);
+                    }
+                }
+            ));
+            self.tools.append(&dropdown);
+            if let Page::Singers { area, sex, index } = page {
+                let (cur_area, cur_sex, cur_index) = (area, sex, index);
+                self.tools.append(&singer_filter_dropdown(
+                    self,
+                    catalog::SINGER_AREAS,
+                    cur_area,
+                    "按地区筛选",
+                    move |next_area| Page::Singers {
+                        area: next_area,
+                        sex: cur_sex,
+                        index: cur_index,
+                    },
+                ));
+                self.tools.append(&singer_filter_dropdown(
+                    self,
+                    catalog::SINGER_SEXES,
+                    cur_sex,
+                    "按性别筛选",
+                    move |next_sex| Page::Singers {
+                        area: cur_area,
+                        sex: next_sex,
+                        index: cur_index,
+                    },
+                ));
+                self.tools.append(&singer_filter_dropdown(
+                    self,
+                    catalog::SINGER_INDEXES,
+                    cur_index,
+                    "按首字母筛选",
+                    move |next_index| Page::Singers {
+                        area: cur_area,
+                        sex: cur_sex,
+                        index: next_index,
+                    },
+                ));
+            }
         } else if let Page::Playlist { id, dir_id, .. } = &page
             && self.credential().is_some()
         {
@@ -110,12 +163,6 @@ impl Ui {
         self.sync_sub_header();
 
         let account_epoch = self.account_epoch();
-        let has_shortcuts = if page == Page::Discover {
-            self.cards(catalog::channel_links(), &self.results, true);
-            true
-        } else {
-            false
-        };
 
         if page.needs_account() && self.account.borrow().is_none() {
             if self.restoring_account.get() {
@@ -143,12 +190,8 @@ impl Ui {
             return;
         }
 
-        self.busy(true, has_shortcuts);
-        if has_shortcuts {
-            self.content_stack.set_visible_child_name("content");
-        } else {
-            self.content_stack.set_visible_child_name("loading");
-        }
+        self.busy(true, false);
+        self.content_stack.set_visible_child_name("loading");
 
         let task = self.request_page(page.clone(), cursor);
         let weak = Rc::downgrade(self);
@@ -158,9 +201,9 @@ impl Ui {
             if ui.view_request.get() != request {
                 return;
             }
-            ui.busy(false, has_shortcuts);
+            ui.busy(false, false);
             match result {
-                Ok(content) => ui.render(&page, content, has_shortcuts),
+                Ok(content) => ui.render(&page, content),
                 Err(error) => {
                     if !ui.expire_account(&error, account_epoch) {
                         let retry_btn = gtk::Button::with_label("重新加载");
@@ -173,24 +216,12 @@ impl Ui {
                                 ui.reload();
                             }
                         ));
-                        if has_shortcuts {
-                            let status = adw::StatusPage::builder()
-                                .icon_name("network-error-symbolic")
-                                .title("无法加载推荐内容")
-                                .description(&error.message)
-                                .child(&retry_btn)
-                                .build();
-                            status.add_css_class("compact");
-                            ui.results.append(&status);
-                            ui.content_stack.set_visible_child_name("content");
-                        } else {
-                            ui.show_status(
-                                "network-error-symbolic",
-                                "无法加载页面",
-                                &error.message,
-                                Some(&retry_btn),
-                            );
-                        }
+                        ui.show_status(
+                            "network-error-symbolic",
+                            "无法加载页面",
+                            &error.message,
+                            Some(&retry_btn),
+                        );
                     }
                 }
             }
@@ -223,13 +254,10 @@ impl Ui {
         self.content_stack.set_visible_child_name("status");
     }
 
-    pub(super) fn render(self: &Rc<Self>, page: &Page, content: Content, has_shortcuts: bool) {
+    pub(super) fn render(self: &Rc<Self>, page: &Page, content: Content) {
         let has_content = !content.cards.is_empty() || !content.tracks.is_empty();
-        if page == &Page::Discover && !content.cards.is_empty() {
-            self.results.append(&label("推荐歌单", "title-3"));
-        }
         if !content.cards.is_empty() {
-            self.cards(content.cards, &self.results, false);
+            self.cards(content.cards, &self.results);
         }
         if !content.tracks.is_empty() {
             self.tracks(content.tracks);
@@ -245,14 +273,6 @@ impl Ui {
                     "可以在播放面板中将歌曲添加到此歌单。",
                     None::<&gtk::Widget>,
                 );
-            } else if has_shortcuts {
-                let empty = adw::StatusPage::builder()
-                    .icon_name("folder-music-symbolic")
-                    .title("这里暂时没有内容")
-                    .build();
-                empty.add_css_class("compact");
-                self.results.append(&empty);
-                self.content_stack.set_visible_child_name("content");
             } else {
                 self.show_status(
                     "folder-music-symbolic",
@@ -268,4 +288,35 @@ impl Ui {
             }
         }
     }
+}
+
+fn singer_filter_dropdown(
+    ui: &Rc<Ui>,
+    options: &[(i64, &str)],
+    current_value: i64,
+    label_text: &str,
+    build_page: impl Fn(i64) -> Page + 'static,
+) -> gtk::DropDown {
+    let labels: Vec<&str> = options.iter().map(|(_, label)| *label).collect();
+    let dropdown = gtk::DropDown::from_strings(&labels);
+    let selected = options
+        .iter()
+        .position(|(value, _)| *value == current_value)
+        .unwrap_or(0) as u32;
+    dropdown.set_selected(selected);
+    dropdown.set_tooltip_text(Some(label_text));
+    dropdown.update_property(&[gtk::accessible::Property::Label(label_text)]);
+    let values: Vec<i64> = options.iter().map(|(value, _)| *value).collect();
+    dropdown.connect_selected_notify(glib::clone!(
+        #[weak]
+        ui,
+        move |dd| {
+            if let Some(&next_value) = values.get(dd.selected() as usize)
+                && next_value != current_value
+            {
+                ui.open(build_page(next_value), false);
+            }
+        }
+    ));
+    dropdown
 }

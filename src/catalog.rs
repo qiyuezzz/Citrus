@@ -20,6 +20,15 @@ pub enum Page {
     Category(String, String),
     Charts,
     Chart(String, String, String),
+    Singers {
+        area: i64,
+        sex: i64,
+        index: i64,
+    },
+    Singer {
+        mid: String,
+        name: String,
+    },
     Radios,
     Liked,
     Daily,
@@ -63,20 +72,105 @@ pub struct Content {
     pub partial: bool,
 }
 
+pub const MUSIC_HALL_LABELS: [&str; 5] = ["精选", "排行", "歌手", "分类歌单", "新歌"];
+
+pub const SINGER_AREAS: &[(i64, &str)] = &[
+    (-100, "全部地区"),
+    (200, "内地"),
+    (2, "港台"),
+    (5, "欧美"),
+    (4, "日本"),
+    (3, "韩国"),
+];
+
+pub const SINGER_SEXES: &[(i64, &str)] = &[(-100, "全部性别"), (0, "男"), (1, "女"), (2, "组合")];
+
+pub const SINGER_INDEXES: &[(i64, &str)] = &[
+    (-100, "热门"),
+    (1, "A"),
+    (2, "B"),
+    (3, "C"),
+    (4, "D"),
+    (5, "E"),
+    (6, "F"),
+    (7, "G"),
+    (8, "H"),
+    (9, "I"),
+    (10, "J"),
+    (11, "K"),
+    (12, "L"),
+    (13, "M"),
+    (14, "N"),
+    (15, "O"),
+    (16, "P"),
+    (17, "Q"),
+    (18, "R"),
+    (19, "S"),
+    (20, "T"),
+    (21, "U"),
+    (22, "V"),
+    (23, "W"),
+    (24, "X"),
+    (25, "Y"),
+    (26, "Z"),
+    (27, "#"),
+];
+
+pub fn music_hall_page(index: usize) -> Option<Page> {
+    match index {
+        0 => Some(Page::Discover),
+        1 => Some(Page::Charts),
+        2 => Some(Page::Singers {
+            area: -100,
+            sex: -100,
+            index: -100,
+        }),
+        3 => Some(Page::Categories),
+        4 => Some(Page::NewSongs),
+        _ => None,
+    }
+}
+
 impl Page {
+    pub fn is_music_hall(&self) -> bool {
+        matches!(
+            self,
+            Self::Discover
+                | Self::Charts
+                | Self::Singers { .. }
+                | Self::Categories
+                | Self::NewSongs
+        )
+    }
+
+    pub fn music_hall_tab_index(&self) -> Option<usize> {
+        match self {
+            Self::Discover => Some(0),
+            Self::Charts => Some(1),
+            Self::Singers { .. } => Some(2),
+            Self::Categories => Some(3),
+            Self::NewSongs => Some(4),
+            _ => None,
+        }
+    }
+
     pub fn title(&self) -> &str {
         match self {
-            Self::Discover => "频道",
+            Self::Discover
+            | Self::Charts
+            | Self::Singers { .. }
+            | Self::Categories
+            | Self::NewSongs => "乐馆",
             Self::Search { .. } => "搜索结果",
-            Self::NewSongs => "新歌速递",
-            Self::Categories => "歌单分类",
-            Self::Charts => "排行榜",
             Self::Radios => "电台",
             Self::Liked => "收藏列表",
             Self::Daily => "每日 30 首",
             Self::PersonalFm => "私人 FM",
             Self::Guess => "猜你喜欢",
-            Self::Category(_, name) | Self::Chart(_, name, _) | Self::Playlist { name, .. } => name,
+            Self::Category(_, name)
+            | Self::Chart(_, name, _)
+            | Self::Singer { name, .. }
+            | Self::Playlist { name, .. } => name,
         }
     }
 
@@ -122,29 +216,6 @@ impl Card {
             icon: "folder-music-symbolic",
         }
     }
-
-    pub fn link(target: Page, subtitle: &str, icon: &'static str) -> Self {
-        Self {
-            title: target.title().to_owned(),
-            subtitle: subtitle.to_owned(),
-            icon,
-            cover: String::new(),
-            target,
-        }
-    }
-}
-
-pub fn channel_links() -> Vec<Card> {
-    vec![
-        Card::link(Page::NewSongs, "最新发行单曲", "media-optical-symbolic"),
-        Card::link(Page::Charts, "热门与飙升榜单", "view-list-ordered-symbolic"),
-        Card::link(
-            Page::Categories,
-            "按风格与场景浏览",
-            "folder-music-symbolic",
-        ),
-        Card::link(Page::Radios, "主题与心情电台", "network-wireless-symbolic"),
-    ]
 }
 
 /// 按页面加载一批内容。首次加载传入 0，后续使用上次返回的 `Content::next`。
@@ -171,6 +242,10 @@ pub async fn load(
         Page::Category(area_key, _) => discovery::category(&client, area_key).await,
         Page::Charts => discovery::charts(&client).await,
         Page::Chart(id, _, period) => discovery::chart(api, &client, cursor, id, period).await,
+        Page::Singers { area, sex, index } => {
+            discovery::singers(&client, cursor, *area, *sex, *index).await
+        }
+        Page::Singer { mid, .. } => discovery::singer_songs(api, &client, cursor, mid).await,
         Page::Radios => discovery::radios(&client).await,
         Page::Liked => library::liked(api, &client, cursor, credential).await,
         Page::Daily => recommendations::daily(api, &client, credential).await,
@@ -280,5 +355,16 @@ mod tests {
             .map(|song| song.mid)
             .collect();
         assert_eq!(mids, ["A9", "B2"]);
+    }
+
+    #[test]
+    fn music_hall_tabs_roundtrip() {
+        for idx in 0..MUSIC_HALL_LABELS.len() {
+            let page = music_hall_page(idx).expect("valid tab index");
+            assert!(page.is_music_hall());
+            assert_eq!(page.music_hall_tab_index(), Some(idx));
+            assert_eq!(page.title(), "乐馆");
+        }
+        assert!(music_hall_page(MUSIC_HALL_LABELS.len()).is_none());
     }
 }

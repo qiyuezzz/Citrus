@@ -37,19 +37,6 @@
   padding: 0;
 }
 
-button.shortcut-tile {
-  min-width: 0;
-  padding: 12px 12px;
-}
-
-.shortcut-icon {
-  background-color: alpha(@accent_bg_color, 0.14);
-  color: @accent_color;
-  border-radius: 10px;
-  min-width: 38px;
-  min-height: 38px;
-}
-
 button.media-card {
   min-width: 0;
   padding: 8px;

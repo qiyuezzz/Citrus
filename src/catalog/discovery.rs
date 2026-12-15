@@ -1,6 +1,6 @@
 //! 加载发现页、分类、排行榜和电台，将各接口结果转换成可导航的卡片或曲目。
 
-use super::{Card, Content, Page, convert_songs, non_empty, valid_songs};
+use super::{Card, Content, Page, convert_songs, non_empty, valid_mid, valid_songs};
 use crate::api::{Api, Error, Result};
 
 use qqmusic_api::models::discovery::FeedCardKind;
@@ -124,6 +124,84 @@ pub(super) async fn chart(
     let songs = valid_songs(songs);
     output.tracks = convert_songs(api, songs);
     output.next = (fetched >= 40).then_some(cursor + fetched);
+    Ok(output)
+}
+
+pub(super) async fn singers(
+    client: &qqmusic_api::Client,
+    cursor: u64,
+    area: i64,
+    sex: i64,
+    index: i64,
+) -> Result<Content> {
+    const PAGE_SIZE: i64 = 80;
+    let mut output = Content::default();
+    let page_num = (cursor + 1) as i64;
+    let resp = client
+        .singer
+        .get_singer_list_index(area, sex, -100, index, page_num, PAGE_SIZE)
+        .await
+        .map_err(Error::from_qm)?;
+    let fetched = resp.base.singerlist.len() as i64;
+    output.cards = resp
+        .base
+        .singerlist
+        .into_iter()
+        .filter(|s| valid_mid(&s.base.mid))
+        .map(|s| {
+            let cover = {
+                let by_mid = s.base.cover_url(300);
+                if by_mid.is_empty() {
+                    s.singer_pic
+                } else {
+                    by_mid
+                }
+            };
+            let name = non_empty(
+                if s.base.name.is_empty() {
+                    s.base.title
+                } else {
+                    s.base.name
+                },
+                "未知歌手",
+            );
+            Card {
+                target: Page::Singer {
+                    mid: s.base.mid,
+                    name: name.clone(),
+                },
+                title: name,
+                subtitle: s.country,
+                icon: "avatar-default-symbolic",
+                cover,
+            }
+        })
+        .collect();
+    output.next = (fetched > 0 && page_num * PAGE_SIZE < resp.total).then_some(cursor + 1);
+    Ok(output)
+}
+
+pub(super) async fn singer_songs(
+    api: &Api,
+    client: &qqmusic_api::Client,
+    cursor: u64,
+    mid: &str,
+) -> Result<Content> {
+    const PAGE_SIZE: i64 = 30;
+    if !valid_mid(mid) {
+        return Err(Error::new("无效的歌手标识"));
+    }
+    let mut output = Content::default();
+    let page_num = (cursor + 1) as i64;
+    let resp = client
+        .singer
+        .get_songs_list(mid, PAGE_SIZE, page_num)
+        .await
+        .map_err(Error::from_qm)?;
+    let fetched = resp.song_list.len() as i64;
+    let songs = valid_songs(resp.song_list);
+    output.tracks = convert_songs(api, songs);
+    output.next = (fetched > 0 && page_num * PAGE_SIZE < resp.total_num).then_some(cursor + 1);
     Ok(output)
 }
 
