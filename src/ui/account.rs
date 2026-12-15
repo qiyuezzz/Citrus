@@ -65,11 +65,9 @@ impl Ui {
         self.account_epoch.set(epoch);
         self.restoring_account.set(false);
         let logged_in = account.is_some();
-        self.account_header
-            .set_name(account.as_ref().map(|account| account.name.as_str()));
-        self.account_header
-            .avatar
-            .set_custom_image(account.as_ref().and_then(|a| a.avatar.as_ref()));
+        if let Some(header) = self.account_header.borrow().as_ref() {
+            header.apply(account.as_ref());
+        }
         self.account.replace(account);
         self.account_actions.remove_all();
         let caption = if logged_in {
@@ -105,7 +103,9 @@ impl Ui {
                 if let Some(account) = ui.account.borrow_mut().as_mut() {
                     account.avatar = Some(texture.clone());
                 }
-                ui.account_header.avatar.set_custom_image(Some(&texture));
+                if let Some(header) = ui.account_header.borrow().as_ref() {
+                    header.avatar.set_custom_image(Some(&texture));
+                }
             }
         });
     }

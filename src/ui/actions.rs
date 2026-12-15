@@ -306,6 +306,18 @@ impl Ui {
                 ui.capture_window_size();
             }
         ));
+        self.sidebar_menu.set_create_popup_func(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |menu| {
+                let (popover, header) = {
+                    let account = ui.account.borrow();
+                    super::build_primary_popover(&ui.account_menu, account.as_ref())
+                };
+                ui.account_header.replace(Some(header));
+                menu.set_popover(Some(&popover));
+            }
+        ));
         self.player.connect(self, app);
     }
 }

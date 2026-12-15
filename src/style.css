@@ -257,17 +257,16 @@ button.mini-cover-button:focus-visible .mini-cover-overlay {
   padding: 8px 10px;
 }
 
-/* 启用封面背景时让内容层透明，使底层模糊纹理可见。 */
+/* 弹窗切换封面主题时平滑过渡；弹出菜单关闭期间未映射，附加背景过渡会在展开瞬间先闪旧色再渐变。 */
 dialog-host > dialog sheet,
 floating-sheet > sheet,
 bottom-sheet > sheet,
 window.dialog-window,
-window.dialog-window.alert,
-popover:not(.osd) > contents,
-popover:not(.osd) > arrow {
+window.dialog-window.alert {
   transition: background-color 350ms ease, background-image 350ms ease;
 }
 
+/* 启用封面背景时让内容层透明，使底层模糊纹理可见。 */
 toolbarview.echo-shell.cover-gradient {
   background-color: transparent;
 }

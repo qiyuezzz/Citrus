@@ -1,6 +1,6 @@
 //! 组装主窗口、导航栏和播放区域，初始化界面状态并连接交互事件。
 
-use super::{Ui, column, icon_button, label, primary_menu};
+use super::{Ui, column, icon_button, label, primary_menu_button};
 use crate::api::Api;
 use crate::catalog::Page;
 use crate::player::Player;
@@ -103,7 +103,7 @@ impl Ui {
             .show_title(true)
             .show_end_title_buttons(false)
             .build();
-        let (sidebar_menu, account_header) = primary_menu(&account_menu);
+        let sidebar_menu = primary_menu_button();
         sidebar_header.pack_end(&sidebar_menu);
 
         let sidebar_list = gtk::ListBox::new();
@@ -421,8 +421,10 @@ impl Ui {
             account_epoch: Cell::new(0),
             restoring_account: Cell::new(false),
             artwork_cache: Default::default(),
+            sidebar_menu,
+            account_menu,
             account_actions,
-            account_header,
+            account_header: RefCell::new(None),
             toasts,
             toast: RefCell::new(None),
             window_stack,

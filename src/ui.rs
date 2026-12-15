@@ -73,8 +73,10 @@ pub struct Ui {
     account_epoch: Cell<u64>,
     restoring_account: Cell<bool>,
     artwork_cache: Rc<artwork::ArtworkCache>,
+    sidebar_menu: gtk::MenuButton,
+    account_menu: gio::Menu,
     account_actions: gio::Menu,
-    account_header: AccountMenuHeader,
+    account_header: RefCell<Option<AccountMenuHeader>>,
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     window_stack: gtk::Stack,
@@ -316,25 +318,35 @@ impl AccountMenuHeader {
         Self { row, avatar, name }
     }
 
-    fn set_name(&self, name: Option<&str>) {
+    fn apply(&self, account: Option<&Account>) {
+        let name = account.map(|a| a.name.as_str());
         self.name.set_text(name.unwrap_or_default());
         self.name.set_tooltip_text(name);
         self.avatar.set_text(name);
-        self.row.set_visible(name.is_some());
+        self.avatar
+            .set_custom_image(account.and_then(|a| a.avatar.as_ref()));
+        self.row.set_visible(account.is_some());
     }
 }
 
-fn primary_menu(model: &gio::Menu) -> (gtk::MenuButton, AccountMenuHeader) {
-    let popover = gtk::PopoverMenu::from_model(Some(model));
-    let header = AccountMenuHeader::new();
-    popover.add_child(&header.row, "account-profile");
+fn primary_menu_button() -> gtk::MenuButton {
     let menu = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .tooltip_text("主菜单")
-        .popover(&popover)
         .build();
     menu.update_property(&[gtk::accessible::Property::Label("主菜单")]);
-    (menu, header)
+    menu
+}
+
+fn build_primary_popover(
+    model: &gio::Menu,
+    account: Option<&Account>,
+) -> (gtk::PopoverMenu, AccountMenuHeader) {
+    let popover = gtk::PopoverMenu::from_model(Some(model));
+    let header = AccountMenuHeader::new();
+    header.apply(account);
+    popover.add_child(&header.row, "account-profile");
+    (popover, header)
 }
 
 pub(super) fn remaining_auto_pages(loaded_pages: usize) -> usize {
@@ -360,5 +372,43 @@ mod tests {
         assert_eq!(remaining_auto_pages(1), 19);
         assert_eq!(remaining_auto_pages(MAX_AUTO_PAGES), 0);
         assert_eq!(remaining_auto_pages(MAX_AUTO_PAGES + 5), 0);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn primary_menu_recreates_popover_on_each_popup() {
+        use adw::prelude::*;
+        use gtk::gio;
+
+        adw::init().unwrap();
+        let model = gio::Menu::new();
+        let profile = gio::MenuItem::new(None, None);
+        profile.set_attribute_value("custom", Some(&"account-profile".to_variant()));
+        model.append_item(&profile);
+        model.append(Some("偏好设置"), Some("win.preferences"));
+
+        let menu = super::primary_menu_button();
+        assert!(menu.is_sensitive());
+        assert!(menu.popover().is_none());
+
+        menu.set_create_popup_func(move |btn| {
+            let (popover, _header) = super::build_primary_popover(&model, None);
+            btn.set_popover(Some(&popover));
+        });
+        assert!(menu.is_sensitive());
+
+        let window = gtk::Window::builder().child(&menu).build();
+        window.present();
+
+        menu.popup();
+        let first = menu.popover().expect("first popup creates popover");
+        menu.popdown();
+
+        menu.popup();
+        let second = menu.popover().expect("second popup creates popover");
+        assert_ne!(first, second);
+
+        menu.popdown();
+        window.destroy();
     }
 }

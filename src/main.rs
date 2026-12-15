@@ -125,4 +125,13 @@ mod tests {
             assert!(svg.contains("<svg"), "resource {path} should contain <svg");
         }
     }
+
+    #[test]
+    fn style_css_avoids_popover_background_transitions() {
+        let css = include_str!("style.css");
+        assert!(!css.contains("popover:not(.osd) > contents"));
+        assert!(!css.contains("popover:not(.osd) > arrow"));
+        assert!(css.contains("dialog-host > dialog sheet"));
+        assert!(css.contains("window.dialog-window"));
+    }
 }
