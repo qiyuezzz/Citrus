@@ -374,6 +374,7 @@ mod tests {
             album: String::new(),
             cover: String::new(),
             thumbnail: String::new(),
+            local_path: None,
         }
     }
 

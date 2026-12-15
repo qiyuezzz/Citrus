@@ -77,9 +77,13 @@ impl Ui {
             #[weak(rename_to = ui)]
             self,
             move |_, _| {
-                ui.reload();
-                if ui.credential().is_some() {
-                    ui.refresh_sidebar_playlists(true);
+                if ui.location.borrow().0.is_local() {
+                    ui.rescan_local_library();
+                } else {
+                    ui.reload();
+                    if ui.credential().is_some() {
+                        ui.refresh_sidebar_playlists(true);
+                    }
                 }
             }
         ));
@@ -165,9 +169,13 @@ impl Ui {
             #[weak(rename_to = ui)]
             self,
             move |_| {
-                ui.reload();
-                if ui.credential().is_some() {
-                    ui.refresh_sidebar_playlists(true);
+                if ui.location.borrow().0.is_local() {
+                    ui.rescan_local_library();
+                } else {
+                    ui.reload();
+                    if ui.credential().is_some() {
+                        ui.refresh_sidebar_playlists(true);
+                    }
                 }
             }
         ));

@@ -146,8 +146,13 @@ impl Ui {
         let initial_art = normalize_art_url(&track.cover);
         player.mpris_art_url.replace(initial_art);
         player.begin_lyrics_loading(&track.title, &track.artist);
+        let is_local = track.is_local();
         let initial_artist = if track.artist.is_empty() {
-            "QQ 音乐"
+            if is_local {
+                "本地音乐"
+            } else {
+                "QQ 音乐"
+            }
         } else {
             &track.artist
         };
@@ -165,6 +170,55 @@ impl Ui {
         );
         self.update_liked();
         self.maybe_prefetch_queue(false);
+
+        if let Some(local_path) = track.local_path.clone() {
+            let lyric_path = local_path.clone();
+            let lyric_task = self
+                .runtime
+                .spawn_blocking(move || crate::local::load_lyrics(&lyric_path));
+            let weak_lyrics = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let lyrics = lyric_task.await.ok().flatten();
+                let Some(ui) = weak_lyrics.upgrade() else {
+                    return;
+                };
+                if !ui.player.is_request(request) {
+                    return;
+                }
+                ui.player.apply_lyrics(Ok(lyrics));
+            });
+
+            let check_path = local_path.clone();
+            let handle = self.runtime.spawn_blocking(move || check_path.is_file());
+            player.play_task.replace(Some(handle.abort_handle()));
+            let weak = Rc::downgrade(self);
+            let artist_display = if track.artist.is_empty() {
+                "本地音乐".to_owned()
+            } else {
+                track.artist.clone()
+            };
+            glib::spawn_future_local(async move {
+                let exists = handle.await.unwrap_or(false);
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                let player = &ui.player;
+                if request != player.request.get() {
+                    return;
+                }
+                let _ = player.play_task.borrow_mut().take();
+                player.loading.set(false);
+                if exists {
+                    player.set_subtitle(&artist_display);
+                    player.mount_local_file(&local_path);
+                } else {
+                    player.set_subtitle("文件不存在");
+                    ui.report("找不到本地音频文件，可能已被移动或删除，请重新扫描本地乐库。");
+                }
+                player.buttons();
+            });
+            return;
+        }
 
         let lyric_api = self.api.clone();
         let lyric_mid = track.mid.clone();

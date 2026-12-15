@@ -1,11 +1,51 @@
 //! 定义播放模式和偏好设置，负责本地配置读写及偏好对话框。
 
-use std::{fs, path::PathBuf, rc::Rc};
+use std::{collections::HashSet, fs, path::PathBuf, rc::Rc};
 
 use adw::prelude::*;
 use serde_json::json;
 
 use crate::ui::Ui;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LocalSort {
+    #[default]
+    Title,
+    Artist,
+    Album,
+    ModifiedDesc,
+}
+
+impl LocalSort {
+    pub const ALL: [Self; 4] = [Self::Title, Self::Artist, Self::Album, Self::ModifiedDesc];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Artist => "artist",
+            Self::Album => "album",
+            Self::ModifiedDesc => "modified_desc",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim() {
+            "artist" => Self::Artist,
+            "album" => Self::Album,
+            "modified_desc" => Self::ModifiedDesc,
+            _ => Self::Title,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Title => "按歌名",
+            Self::Artist => "按歌手",
+            Self::Album => "按专辑",
+            Self::ModifiedDesc => "最近修改",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlayMode {
@@ -102,7 +142,7 @@ impl WindowSize {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub cover_gradient: bool,
     pub top_bar_lyrics: bool,
@@ -111,6 +151,8 @@ pub struct Settings {
     pub remember_window_size: bool,
     pub window_size: WindowSize,
     pub play_mode: PlayMode,
+    pub local_folders: Vec<String>,
+    pub local_sort: LocalSort,
 }
 
 impl Default for Settings {
@@ -123,6 +165,8 @@ impl Default for Settings {
             remember_window_size: true,
             window_size: WindowSize::default(),
             play_mode: PlayMode::Sequential,
+            local_folders: Vec::new(),
+            local_sort: LocalSort::Title,
         }
     }
 }
@@ -157,6 +201,19 @@ impl Settings {
             .and_then(|v| i32::try_from(v).ok())
             .unwrap_or(DEFAULT_WINDOW_HEIGHT);
         let window_maximized = value["window_maximized"].as_bool().unwrap_or(false);
+        let mut seen_folders = HashSet::new();
+        let local_folders = value["local_folders"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .filter(|s| seen_folders.insert((*s).to_owned()))
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             cover_gradient: value["cover_gradient"].as_bool().unwrap_or(true),
             top_bar_lyrics: value["top_bar_lyrics"].as_bool().unwrap_or(true),
@@ -168,10 +225,15 @@ impl Settings {
                 .as_str()
                 .map(PlayMode::parse)
                 .unwrap_or_default(),
+            local_folders,
+            local_sort: value["local_sort"]
+                .as_str()
+                .map(LocalSort::parse)
+                .unwrap_or_default(),
         }
     }
 
-    pub fn to_json_value(self) -> serde_json::Value {
+    pub fn to_json_value(&self) -> serde_json::Value {
         json!({
             "cover_gradient": self.cover_gradient,
             "top_bar_lyrics": self.top_bar_lyrics,
@@ -182,6 +244,8 @@ impl Settings {
             "window_height": self.window_size.height,
             "window_maximized": self.window_size.maximized,
             "play_mode": self.play_mode.as_str(),
+            "local_folders": self.local_folders,
+            "local_sort": self.local_sort.as_str(),
         })
     }
 
@@ -280,6 +344,36 @@ pub fn show(ui: &Rc<Ui>) {
     ));
     page.add(&general_group);
 
+    let local_group = adw::PreferencesGroup::builder().title("本地乐库").build();
+    let folder_count = ui.local_folders_count();
+    let folder_subtitle = if folder_count == 0 {
+        "尚未添加目录".to_owned()
+    } else {
+        format!("已添加 {folder_count} 个目录")
+    };
+    let manage_folders_btn = gtk::Button::with_label("管理");
+    manage_folders_btn.set_valign(gtk::Align::Center);
+    let folders_row = adw::ActionRow::builder()
+        .title("扫描目录")
+        .subtitle(folder_subtitle)
+        .activatable_widget(&manage_folders_btn)
+        .build();
+    folders_row.add_prefix(&gtk::Image::from_icon_name("folder-music-symbolic"));
+    folders_row.add_suffix(&manage_folders_btn);
+
+    let weak_ui_folders = Rc::downgrade(ui);
+    let weak_dialog_folders = dialog.downgrade();
+    manage_folders_btn.connect_clicked(move |_| {
+        if let Some(dialog) = weak_dialog_folders.upgrade() {
+            dialog.close();
+        }
+        if let Some(ui) = weak_ui_folders.upgrade() {
+            ui.show_local_folders_dialog();
+        }
+    });
+    local_group.add(&folders_row);
+    page.add(&local_group);
+
     let update_group = adw::PreferencesGroup::builder().title("更新").build();
     update_group.add(&switch_row(
         ui,
@@ -304,7 +398,9 @@ pub fn show(ui: &Rc<Ui>) {
         .title("检查更新")
         .activatable_widget(&check_now_btn)
         .build();
-    check_now_row.add_prefix(&gtk::Image::from_icon_name("software-update-available-symbolic"));
+    check_now_row.add_prefix(&gtk::Image::from_icon_name(
+        "software-update-available-symbolic",
+    ));
     check_now_row.add_suffix(&check_suffix);
 
     let weak_ui_check = Rc::downgrade(ui);
@@ -345,6 +441,14 @@ mod tests {
     }
 
     #[test]
+    fn local_sort_parses_and_formats() {
+        for sort in LocalSort::ALL {
+            assert_eq!(LocalSort::parse(sort.as_str()), sort);
+        }
+        assert_eq!(LocalSort::parse("unknown"), LocalSort::Title);
+    }
+
+    #[test]
     fn settings_default_and_json_roundtrip() {
         let defaults = Settings::default();
         assert!(!defaults.play_in_background);
@@ -352,6 +456,8 @@ mod tests {
         assert!(defaults.remember_window_size);
         assert_eq!(defaults.window_size, WindowSize::default());
         assert_eq!(defaults.initial_window_size(), WindowSize::default());
+        assert!(defaults.local_folders.is_empty());
+        assert_eq!(defaults.local_sort, LocalSort::Title);
 
         let legacy = Settings::from_json(r#"{"cover_gradient":false,"play_mode":"shuffle"}"#);
         assert!(!legacy.cover_gradient);
@@ -361,6 +467,14 @@ mod tests {
         assert!(legacy.remember_window_size);
         assert_eq!(legacy.window_size, WindowSize::default());
         assert_eq!(legacy.play_mode, PlayMode::Shuffle);
+        assert!(legacy.local_folders.is_empty());
+        assert_eq!(legacy.local_sort, LocalSort::Title);
+
+        let dedup = Settings::from_json(
+            r#"{"local_folders":[" /music/a ","","/music/a","/music/b"],"local_sort":"modified_desc"}"#,
+        );
+        assert_eq!(dedup.local_folders, vec!["/music/a", "/music/b"]);
+        assert_eq!(dedup.local_sort, LocalSort::ModifiedDesc);
 
         for flag in [false, true] {
             let window_size = WindowSize::clamped(1440, 900, flag);
@@ -372,6 +486,12 @@ mod tests {
                 remember_window_size: flag,
                 window_size,
                 play_mode: PlayMode::RepeatOne,
+                local_folders: vec!["/home/user/Music".into(), "/mnt/flac".into()],
+                local_sort: if flag {
+                    LocalSort::Album
+                } else {
+                    LocalSort::Artist
+                },
             };
             let serialized = original.to_json_value().to_string();
             assert_eq!(Settings::from_json(&serialized), original);

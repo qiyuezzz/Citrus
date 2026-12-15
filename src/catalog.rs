@@ -5,8 +5,31 @@ mod library;
 mod recommendations;
 mod search;
 
+use std::path::PathBuf;
+
 use crate::api::{Api, Result};
 use qqmusic_api::{Credential, Song};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalTab {
+    Tracks,
+    Albums,
+    Artists,
+    Folders,
+}
+
+impl LocalTab {
+    pub const ALL: [Self; 4] = [Self::Tracks, Self::Albums, Self::Artists, Self::Folders];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tracks => "全部歌曲",
+            Self::Albums => "专辑",
+            Self::Artists => "歌手",
+            Self::Folders => "文件夹",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -31,6 +54,14 @@ pub enum Page {
     },
     Radios,
     Liked,
+    Local {
+        tab: LocalTab,
+    },
+    LocalGroup {
+        tab: LocalTab,
+        key: String,
+        title: String,
+    },
     Daily,
     PersonalFm,
     Guess,
@@ -52,6 +83,13 @@ pub struct Track {
     pub seconds: u64,
     pub thumbnail: String,
     pub cover: String,
+    pub local_path: Option<PathBuf>,
+}
+
+impl Track {
+    pub fn is_local(&self) -> bool {
+        self.local_path.is_some()
+    }
 }
 
 #[derive(Clone)]
@@ -132,6 +170,10 @@ pub fn music_hall_page(index: usize) -> Option<Page> {
 }
 
 impl Page {
+    pub fn is_local(&self) -> bool {
+        matches!(self, Self::Local { .. } | Self::LocalGroup { .. })
+    }
+
     pub fn is_music_hall(&self) -> bool {
         matches!(
             self,
@@ -164,13 +206,15 @@ impl Page {
             Self::Search { .. } => "搜索结果",
             Self::Radios => "电台",
             Self::Liked => "收藏列表",
+            Self::Local { .. } => "本地音乐",
             Self::Daily => "每日 30 首",
             Self::PersonalFm => "私人 FM",
             Self::Guess => "猜你喜欢",
             Self::Category(_, name)
             | Self::Chart(_, name, _)
             | Self::Singer { name, .. }
-            | Self::Playlist { name, .. } => name,
+            | Self::Playlist { name, .. }
+            | Self::LocalGroup { title: name, .. } => name,
         }
     }
 
@@ -225,6 +269,10 @@ pub async fn load(
     cursor: u64,
     credential: Option<&Credential>,
 ) -> Result<Content> {
+    if page.is_local() {
+        return Ok(Content::default());
+    }
+
     let client = api.client_for(credential)?;
 
     match page {
@@ -237,6 +285,7 @@ pub async fn load(
             keyword,
             playlists: true,
         } => search::playlists(&client, cursor, keyword).await,
+        Page::Local { .. } | Page::LocalGroup { .. } => Ok(Content::default()),
         Page::NewSongs => recommendations::new_songs(api, &client).await,
         Page::Categories => discovery::categories(&client).await,
         Page::Category(area_key, _) => discovery::category(&client, area_key).await,
@@ -302,6 +351,7 @@ fn convert_songs(api: &Api, songs: Vec<Song>) -> Vec<Track> {
                 seconds: song.interval.max(0) as u64,
                 cover,
                 thumbnail,
+                local_path: None,
             }
         })
         .collect()

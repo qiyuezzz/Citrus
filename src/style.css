@@ -252,6 +252,26 @@ button.sidebar-account-button {
   padding: 8px 10px;
 }
 
+.local-folders-body {
+  padding: 12px 0 20px;
+}
+
+.local-folders-header {
+  padding: 0 20px;
+}
+
+.local-folders-list-wrap {
+  padding: 6px 20px 10px;
+}
+
+.local-folders-state {
+  padding: 8px 20px;
+}
+
+.local-folders-footer {
+  padding: 0 20px;
+}
+
 /* 弹窗切换封面主题时平滑过渡；弹出菜单关闭期间未映射，附加背景过渡会在展开瞬间先闪旧色再渐变。 */
 dialog-host > dialog sheet,
 floating-sheet > sheet,

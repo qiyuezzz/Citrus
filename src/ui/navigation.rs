@@ -49,6 +49,7 @@ impl Ui {
         self.back.set_sensitive(has_history);
 
         self.window_title.set_title(page.title());
+        self.window_title.set_subtitle("");
         self.intro.set_text(page.intro());
         self.intro.set_visible(!page.intro().is_empty());
         self.banner.set_revealed(false);
@@ -57,6 +58,7 @@ impl Ui {
 
         self.track_list.replace(None);
         self.card_grid.replace(None);
+        self.local_snapshot.replace(None);
         self.next_cursor.set(None);
         if self.results_clamp.parent().is_none() {
             self.scroll.set_child(Some(&self.results_clamp));
@@ -67,6 +69,7 @@ impl Ui {
         clear(&self.header_actions);
         self.header_actions.set_visible(false);
         clear(&self.tools);
+        self.tools.set_hexpand(false);
         clear(&self.results);
         clear(&self.footer);
         self.footer.set_visible(false);
@@ -155,6 +158,8 @@ impl Ui {
                     },
                 ));
             }
+        } else if page.is_local() {
+            self.setup_local_tools(&page);
         } else if let Page::Playlist { id, dir_id, .. } = &page
             && self.credential().is_some()
         {
@@ -256,6 +261,9 @@ impl Ui {
 
     pub(super) fn render(self: &Rc<Self>, page: &Page, content: Content) {
         let has_content = !content.cards.is_empty() || !content.tracks.is_empty();
+        if page.is_local() && has_content {
+            self.update_local_snapshot_and_subtitle(page, &content);
+        }
         if !content.cards.is_empty() {
             self.cards(content.cards, &self.results);
         }
@@ -266,7 +274,9 @@ impl Ui {
         self.banner.set_revealed(content.partial);
         self.next_cursor.set(content.next);
         if !has_content {
-            if matches!(page, Page::Playlist { .. }) {
+            if page.is_local() {
+                self.render_local_empty_state(page);
+            } else if matches!(page, Page::Playlist { .. }) {
                 self.show_status(
                     "folder-music-symbolic",
                     "歌单暂无歌曲",

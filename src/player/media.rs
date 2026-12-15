@@ -4,7 +4,8 @@ use super::Player;
 use crate::catalog::time;
 use crate::stream::HttpAudioStream;
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
+use std::path::Path;
 use std::rc::{Rc, Weak};
 
 impl Player {
@@ -42,6 +43,18 @@ impl Player {
     pub(super) fn mount_media(&self, stream: HttpAudioStream) {
         self.stop_media();
         let media = gtk::MediaFile::new();
+        media.set_input_stream(Some(&stream));
+        self.mount_media_common(media, Some(stream));
+    }
+
+    pub(super) fn mount_local_file(&self, path: &Path) {
+        self.stop_media();
+        let media = gtk::MediaFile::new();
+        media.set_file(Some(&gio::File::for_path(path)));
+        self.mount_media_common(media, None);
+    }
+
+    fn mount_media_common(&self, media: gtk::MediaFile, stream: Option<HttpAudioStream>) {
         let id = self.media_id.get() + 1;
         self.media_id.set(id);
 
@@ -102,7 +115,12 @@ impl Player {
                 ui,
                 move |media| {
                     if ui.player.media_id.get() == id && media.error().is_some() {
-                        ui.report("音频播放失败，请检查网络、音频解码插件或尝试其他歌曲。");
+                        let is_local = ui.player.track().is_some_and(|t| t.is_local());
+                        ui.report(if is_local {
+                            "本地音频播放失败，请检查文件是否损坏或系统缺少对应解码插件。"
+                        } else {
+                            "音频播放失败，请检查网络、音频解码插件或尝试其他歌曲。"
+                        });
                         ui.player.buttons();
                     }
                 }
@@ -110,9 +128,8 @@ impl Player {
         }
 
         self.media.replace(media.clone());
-        self.audio_stream.replace(Some(stream.clone()));
+        self.audio_stream.replace(stream);
         self.loaded.set(true);
-        media.set_input_stream(Some(&stream));
         media.set_volume(self.volume.value());
         media.play();
         self.sync_mpris();

@@ -206,6 +206,17 @@ fn art_url_normalization_and_local_cache_work() {
     assert!(uri.starts_with("file://"));
     let path = gio::File::for_uri(&uri).path().expect("local file path");
     assert_eq!(fs::read(&path).unwrap(), b"jpeg-bytes");
+
+    let embedded_key = "local-embedded:1700000000:0:/music/song.flac";
+    assert_eq!(normalize_art_url(embedded_key), None);
+    let embedded_uri =
+        cache_art_bytes_in_dir(&dir, embedded_key, b"embedded-bytes").expect("embedded uri");
+    assert!(embedded_uri.starts_with("file://"));
+    let embedded_path = gio::File::for_uri(&embedded_uri)
+        .path()
+        .expect("local embedded path");
+    assert_eq!(fs::read(&embedded_path).unwrap(), b"embedded-bytes");
+
     let _ = fs::remove_dir_all(&dir);
 }
 

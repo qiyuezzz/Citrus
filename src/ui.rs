@@ -4,6 +4,7 @@ mod account;
 mod actions;
 mod artwork;
 mod lists;
+mod local;
 mod navigation;
 mod pagination;
 mod playlists;
@@ -23,9 +24,10 @@ use gtk::{gdk, gio};
 
 use crate::{
     api::{Api, Error, Result},
-    catalog::{self, Content, Page},
+    catalog::{self, Content, LocalTab, Page},
+    local::{LocalLibrary, LocalPageSnapshot, group_cards, group_tracks, sort_tracks},
     player::Player,
-    settings::{PlayMode, Settings, WindowSize},
+    settings::{LocalSort, PlayMode, Settings, WindowSize},
     theme::CoverTheme,
 };
 
@@ -69,6 +71,10 @@ pub struct Ui {
     auto_check_updates: Cell<bool>,
     remember_window_size: Cell<bool>,
     window_size: Cell<WindowSize>,
+    pub local_library: LocalLibrary,
+    local_folders: RefCell<Vec<String>>,
+    local_sort: Cell<LocalSort>,
+    local_snapshot: RefCell<Option<LocalPageSnapshot>>,
     pub account: RefCell<Option<Account>>,
     account_epoch: Cell<u64>,
     restoring_account: Cell<bool>,
@@ -165,11 +171,65 @@ impl Ui {
         page: Page,
         cursor: u64,
     ) -> impl Future<Output = Result<Content>> + use<> {
+        if page.is_local() {
+            let library = self.local_library.clone();
+            let folders = self.local_folders();
+            let sort = self.local_sort();
+            let task = self.runtime.spawn_blocking(move || {
+                let mut tracks = library.ensure_loaded(&folders, false);
+                let mut content = Content::default();
+                match page {
+                    Page::Local {
+                        tab: LocalTab::Tracks,
+                    } => {
+                        sort_tracks(&mut tracks, sort, false);
+                        content.tracks = tracks
+                            .iter()
+                            .map(crate::local::LocalTrack::to_track)
+                            .collect();
+                    }
+                    Page::Local { tab } => {
+                        content.cards = group_cards(&tracks, tab);
+                    }
+                    Page::LocalGroup { tab, key, .. } => {
+                        let matched = group_tracks(&tracks, tab, &key, sort);
+                        content.tracks = matched
+                            .iter()
+                            .map(crate::local::LocalTrack::to_track)
+                            .collect();
+                    }
+                    _ => {}
+                }
+                Ok(content)
+            });
+            return futures_box(async move {
+                task.await
+                    .unwrap_or_else(|_| Err(Error::new("本地乐库读取已中断")))
+            });
+        }
         let api = self.api.clone();
         let credential = self.credential();
-        self.run_request(
-            async move { catalog::load(&api, &page, cursor, credential.as_ref()).await },
-        )
+        let fut = self.run_request(async move {
+            catalog::load(&api, &page, cursor, credential.as_ref()).await
+        });
+        futures_box(fut)
+    }
+
+    pub fn local_folders(&self) -> Vec<String> {
+        self.local_folders.borrow().clone()
+    }
+
+    pub fn local_folders_count(&self) -> usize {
+        self.local_folders.borrow().len()
+    }
+
+    pub fn local_sort(&self) -> LocalSort {
+        self.local_sort.get()
+    }
+
+    pub fn set_local_sort(&self, sort: LocalSort) {
+        self.local_sort.set(sort);
+        self.save_settings();
     }
 
     fn save_settings(&self) {
@@ -181,6 +241,8 @@ impl Ui {
             remember_window_size: self.remember_window_size.get(),
             window_size: self.window_size.get(),
             play_mode: self.player.play_mode(),
+            local_folders: self.local_folders.borrow().clone(),
+            local_sort: self.local_sort.get(),
         }
         .save();
     }
@@ -296,6 +358,12 @@ impl Ui {
             self.toast.replace(Some(toast));
         }
     }
+}
+
+fn futures_box<T>(
+    fut: impl Future<Output = T> + 'static,
+) -> std::pin::Pin<Box<dyn Future<Output = T> + 'static>> {
+    Box::pin(fut)
 }
 
 struct SidebarAccountButton {

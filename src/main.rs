@@ -3,6 +3,7 @@
 mod api;
 mod catalog;
 mod fade;
+mod local;
 mod login;
 mod lyrics;
 mod mpris;

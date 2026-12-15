@@ -53,9 +53,18 @@ pub fn cached_bytes(url: &str, player: bool) -> Option<Vec<u8>> {
     read_cover(&path)
 }
 
+fn cache_key(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.starts_with(crate::local::EMBEDDED_ART_PREFIX) {
+        Some(trimmed.to_owned())
+    } else {
+        normalize_art_url(trimmed)
+    }
+}
+
 fn read_cover(path: &Path) -> Option<Vec<u8>> {
     let meta = fs::metadata(path).ok()?;
-    if meta.len() > 2 * 1024 * 1024 || meta.modified().ok()?.elapsed().ok()?.as_secs() > 7 * 86400 {
+    if meta.len() > 8 * 1024 * 1024 || meta.modified().ok()?.elapsed().ok()?.as_secs() > 7 * 86400 {
         return None;
     }
     fs::read(path).ok()
@@ -84,7 +93,7 @@ fn write_cover_file(dir: &Path, url: &str, bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() {
         return None;
     }
-    let normalized = normalize_art_url(url)?;
+    let normalized = cache_key(url)?;
     fs::create_dir_all(dir).ok()?;
     let target = art_cache_path(dir, &normalized);
     let nonce = SystemTime::now()
@@ -135,7 +144,7 @@ fn art_cache_dir() -> Option<PathBuf> {
 }
 
 fn art_cache_path(dir: &Path, url: &str) -> PathBuf {
-    let normalized = normalize_art_url(url).unwrap_or_else(|| url.to_owned());
+    let normalized = cache_key(url).unwrap_or_else(|| url.to_owned());
     dir.join(format!("cover-{:016x}.img", fnv1a64(&normalized)))
 }
 

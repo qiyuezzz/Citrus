@@ -14,6 +14,7 @@ impl Player {
             HeartState::Ready(true) => "移出收藏列表",
             HeartState::Ready(false) => "加入收藏列表",
             HeartState::Loading => "正在同步红心状态…",
+            HeartState::LocalTrack => "本地歌曲不支持收藏到 QQ 音乐",
             HeartState::LoggedOut => "登录后可操作红心",
         };
         for btn in [&self.heart, &self.mini_heart, &self.sheet_heart] {
@@ -28,11 +29,11 @@ impl Player {
             btn.set_tooltip_text(Some(action));
             btn.update_property(&[gtk::accessible::Property::Label(action)]);
         }
-        let can_add_playlist = state != HeartState::LoggedOut;
-        let playlist_tip = if can_add_playlist {
-            "添加到歌单"
-        } else {
-            "登录后可添加到歌单"
+        let can_add_playlist = !matches!(state, HeartState::LoggedOut | HeartState::LocalTrack);
+        let playlist_tip = match state {
+            HeartState::LocalTrack => "本地歌曲不支持添加到 QQ 音乐歌单",
+            HeartState::LoggedOut => "登录后可添加到歌单",
+            HeartState::Loading | HeartState::Ready(_) => "添加到歌单",
         };
         for btn in [&self.add_to_playlist, &self.sheet_add_to_playlist] {
             btn.set_sensitive(can_add_playlist);
@@ -48,7 +49,15 @@ impl Ui {
         let player = &self.player;
         let request = player.like_request.get() + 1;
         player.like_request.set(request);
-        let (Some(credential), Some(track)) = (self.credential(), player.track()) else {
+        let Some(track) = player.track() else {
+            player.set_heart(HeartState::LoggedOut);
+            return;
+        };
+        if track.is_local() {
+            player.set_heart(HeartState::LocalTrack);
+            return;
+        }
+        let Some(credential) = self.credential() else {
             player.set_heart(HeartState::LoggedOut);
             return;
         };

@@ -12,11 +12,16 @@ use std::rc::Rc;
 
 impl Ui {
     pub(super) fn sync_sidebar_selection(&self, page: &Page) {
-        let selected = if page.is_music_hall()
+        let selected = if page.is_local() {
+            self.sidebar_pages
+                .iter()
+                .position(|target| matches!(target, Page::Local { .. }))
+        } else if page.is_music_hall()
             || matches!(
                 page,
                 Page::Chart(..) | Page::Category(..) | Page::Singer { .. }
-            ) {
+            )
+        {
             self.sidebar_pages
                 .iter()
                 .position(|target| *target == Page::Discover)

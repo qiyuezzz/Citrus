@@ -30,6 +30,7 @@ use self::{lyrics_view::LyricsView, order::PlaybackOrder};
 enum HeartState {
     #[default]
     LoggedOut,
+    LocalTrack,
     Loading,
     Ready(bool),
 }

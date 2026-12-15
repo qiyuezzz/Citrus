@@ -72,10 +72,14 @@ impl Ui {
             self.refresh_sidebar_playlists(true);
         } else {
             self.clear_sidebar_playlists();
-            self.player.clear();
-            self.theme.set_texture(None);
+            if !self.player.track().is_some_and(|t| t.is_local()) {
+                self.player.clear();
+                self.theme.set_texture(None);
+            }
         }
-        self.reload();
+        if !self.location.borrow().0.is_local() {
+            self.reload();
+        }
     }
 
     fn load_account_avatar(self: &Rc<Self>, url: String, expected_epoch: u64) {

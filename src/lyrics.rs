@@ -106,6 +106,91 @@ impl TrackLyrics {
         })
     }
 
+    pub fn from_local_text(raw: &str) -> Option<Self> {
+        let cleaned = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+        let parsed = parse_playback_lrc(cleaned)?;
+        let timed = parsed.format != LyricFormat::Plain;
+        let offset_ms = extract_offset_ms(cleaned, parsed.offset_ms);
+
+        let mut lines: Vec<LyricEntry> = parsed
+            .lines
+            .into_iter()
+            .filter_map(|line| {
+                let text = line.text.trim().to_owned();
+                if text.is_empty() {
+                    return None;
+                }
+                let start_ms = if timed {
+                    line.start_ms.map(|ms| apply_offset(ms, offset_ms))
+                } else {
+                    None
+                };
+                Some(LyricEntry {
+                    start_ms,
+                    text,
+                    translation: None,
+                })
+            })
+            .collect();
+
+        if lines.is_empty() {
+            return None;
+        }
+
+        let mut has_translation = false;
+        if timed {
+            lines.sort_by_key(|entry| entry.start_ms.unwrap_or(u64::MAX));
+            let mut merged: Vec<LyricEntry> = Vec::with_capacity(lines.len());
+            for entry in lines {
+                if let Some(prev) = merged.last_mut()
+                    && prev.start_ms.is_some()
+                    && prev.start_ms == entry.start_ms
+                    && prev.translation.is_none()
+                    && prev.text != entry.text
+                    && entry.text != "//"
+                {
+                    prev.translation = Some(entry.text);
+                    has_translation = true;
+                } else {
+                    merged.push(entry);
+                }
+            }
+            lines = merged;
+        }
+
+        let plain_text = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        Some(Self {
+            timed,
+            has_translation,
+            lines,
+            plain_text,
+        })
+    }
+
+    pub fn decode_local_bytes(bytes: &[u8]) -> Option<String> {
+        if bytes.is_empty() {
+            return None;
+        }
+        if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+            return Some(String::from_utf8_lossy(rest).into_owned());
+        }
+        if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+            return Some(decode_utf16_bytes(rest, u16::from_le_bytes));
+        }
+        if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+            return Some(decode_utf16_bytes(rest, u16::from_be_bytes));
+        }
+        Some(match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_owned(),
+            Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+        })
+    }
+
     pub fn active_index(&self, position_ms: u64) -> Option<usize> {
         if !self.timed || self.lines.is_empty() {
             return None;
@@ -120,6 +205,12 @@ impl TrackLyrics {
         let normalized = line.text.split_whitespace().collect::<Vec<_>>().join(" ");
         (!normalized.is_empty()).then_some(normalized)
     }
+}
+
+fn decode_utf16_bytes(bytes: &[u8], convert: fn([u8; 2]) -> u16) -> String {
+    let (chunks, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = chunks.iter().copied().map(convert).collect();
+    String::from_utf16_lossy(&units)
 }
 
 fn parse_decoded(raw: &str) -> Option<ParsedLyric> {
@@ -260,6 +351,46 @@ mod tests {
         assert_eq!(
             multiline.active_line_text(Some(0)).as_deref(),
             Some("Hello world")
+        );
+    }
+
+    #[test]
+    fn parses_local_lrc_bilingual_plain_and_bom_encodings() {
+        let lrc = "\u{feff}[offset:250]\n[00:01.00]Hello\n[00:01.00]你好\n[00:05.00]World\n";
+        let parsed = TrackLyrics::from_local_text(lrc).expect("parsed local lrc");
+        assert!(parsed.timed);
+        assert!(parsed.has_translation);
+        assert_eq!(parsed.lines.len(), 2);
+        assert_eq!(parsed.lines[0].start_ms, Some(750));
+        assert_eq!(parsed.lines[0].text, "Hello");
+        assert_eq!(parsed.lines[0].translation.as_deref(), Some("你好"));
+        assert_eq!(parsed.lines[1].start_ms, Some(4750));
+        assert_eq!(parsed.lines[1].text, "World");
+        assert_eq!(parsed.lines[1].translation, None);
+
+        let plain = TrackLyrics::from_local_text("First line\nSecond line\n").expect("plain");
+        assert!(!plain.timed);
+        assert!(!plain.has_translation);
+        assert_eq!(plain.lines.len(), 2);
+
+        let mut utf16le = vec![0xFF, 0xFE];
+        for unit in "[00:01.00]测试".encode_utf16() {
+            utf16le.extend_from_slice(&unit.to_le_bytes());
+        }
+        let decoded_le = TrackLyrics::decode_local_bytes(&utf16le).expect("utf16le");
+        assert_eq!(decoded_le, "[00:01.00]测试");
+
+        let mut utf16be = vec![0xFE, 0xFF];
+        for unit in "[00:02.00]Test".encode_utf16() {
+            utf16be.extend_from_slice(&unit.to_be_bytes());
+        }
+        let decoded_be = TrackLyrics::decode_local_bytes(&utf16be).expect("utf16be");
+        assert_eq!(decoded_be, "[00:02.00]Test");
+
+        let utf8_bom = b"\xEF\xBB\xBF[00:03.00]Line";
+        assert_eq!(
+            TrackLyrics::decode_local_bytes(utf8_bom).as_deref(),
+            Some("[00:03.00]Line")
         );
     }
 }

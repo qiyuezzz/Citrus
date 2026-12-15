@@ -2,7 +2,7 @@
 
 use super::{SidebarAccountButton, Ui, column, icon_button, label, primary_menu_button};
 use crate::api::Api;
-use crate::catalog::Page;
+use crate::catalog::{LocalTab, Page};
 use crate::player::Player;
 use crate::settings::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, Settings};
 use crate::theme::CoverTheme;
@@ -112,6 +112,12 @@ impl Ui {
         let sidebar_items = [
             (Page::Discover, "view-grid-symbolic"),
             (Page::Radios, "network-wireless-symbolic"),
+            (
+                Page::Local {
+                    tab: LocalTab::Tracks,
+                },
+                "folder-music-symbolic",
+            ),
             (Page::Liked, "starred-symbolic"),
             (Page::Daily, "x-office-calendar-symbolic"),
             (Page::Guess, "audio-headphones-symbolic"),
@@ -418,6 +424,10 @@ impl Ui {
             auto_check_updates: Cell::new(settings.auto_check_updates),
             remember_window_size: Cell::new(settings.remember_window_size),
             window_size: Cell::new(settings.window_size),
+            local_library: crate::local::LocalLibrary::default(),
+            local_folders: RefCell::new(settings.local_folders),
+            local_sort: Cell::new(settings.local_sort),
+            local_snapshot: RefCell::new(None),
             account: RefCell::new(None),
             account_epoch: Cell::new(0),
             restoring_account: Cell::new(false),

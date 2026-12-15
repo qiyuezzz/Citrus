@@ -171,6 +171,18 @@ impl Target {
 }
 
 async fn fetch(api: crate::api::Api, url: String, player: bool) -> Option<Cover> {
+    if url.starts_with("file://") {
+        let local_uri = url.clone();
+        return tokio::task::spawn_blocking(move || {
+            let bytes = crate::local::read_file_uri_cover(&local_uri)?;
+            let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()?;
+            Some((texture, player.then_some(local_uri)))
+        })
+        .await
+        .ok()
+        .flatten();
+    }
+
     let key = url.clone();
     let cached = tokio::task::spawn_blocking(move || {
         let bytes = mpris::cached_bytes(&key, player)?;
@@ -190,6 +202,25 @@ async fn fetch(api: crate::api::Api, url: String, player: bool) -> Option<Cover>
     if cached.is_some() {
         return cached;
     }
+
+    if url.starts_with(crate::local::EMBEDDED_ART_PREFIX) {
+        return tokio::task::spawn_blocking(move || {
+            let bytes = crate::local::extract_embedded_cover(&url)?;
+            let data = glib::Bytes::from_owned(bytes);
+            let texture = gdk::Texture::from_bytes(&data).ok()?;
+            let uri = if player {
+                mpris::cache_art_bytes(&url, &data)
+            } else {
+                mpris::cache_thumbnail(&url, &data);
+                None
+            };
+            Some((texture, uri))
+        })
+        .await
+        .ok()
+        .flatten();
+    }
+
     let bytes = api.artwork(url.clone()).await?;
     tokio::task::spawn_blocking(move || {
         let data = glib::Bytes::from_owned(bytes);
