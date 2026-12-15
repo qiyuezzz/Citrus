@@ -36,9 +36,18 @@ jobs:
           echo "Verified tag ${GITHUB_REF_NAME} matches Cargo.toml version ${VERSION}"
 
   build-deb:
+    name: Build DEB (${{ matrix.arch }})
     needs: [verify-tag]
     if: always() && !cancelled() && (needs.verify-tag.result == 'success' || needs.verify-tag.result == 'skipped')
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -61,7 +70,7 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: deb
+          key: deb-${{ matrix.arch }}
 
       - name: Install cargo-deb
         uses: taiki-e/install-action@cargo-deb
@@ -79,13 +88,22 @@ jobs:
       - name: Upload DEB artifact
         uses: actions/upload-artifact@v7
         with:
-          name: deb-package
+          name: deb-package-${{ matrix.arch }}
           path: target/debian/*.deb
 
   build-rpm:
+    name: Build RPM (${{ matrix.arch }})
     needs: [verify-tag]
     if: always() && !cancelled() && (needs.verify-tag.result == 'success' || needs.verify-tag.result == 'skipped')
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     container: fedora:44
     steps:
       - name: Install system build dependencies
@@ -116,7 +134,7 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: rpm-fc44
+          key: rpm-fc44-${{ matrix.arch }}
 
       - name: Build RPM package
         run: bash packaging/build-rpm.sh
@@ -133,7 +151,7 @@ jobs:
       - name: Upload RPM artifact
         uses: actions/upload-artifact@v7
         with:
-          name: rpm-package
+          name: rpm-package-${{ matrix.arch }}
           path: target/rpm/*.rpm
 
   release:

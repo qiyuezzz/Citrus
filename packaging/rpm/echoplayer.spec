@@ -8,7 +8,7 @@ Version:        %{pkg_version}
 Release:        %{pkg_release}%{?dist}
 Summary:        QQ Music desktop player built with GTK4 and libadwaita
 
-License:        Unspecified
+License:        GPL-3.0-or-later
 URL:            https://github.com/qiyuezzz/EchoPlayer
 
 Requires:       gtk4 >= 4.14
@@ -30,6 +30,7 @@ install -Dm755 "%{project_root}/target/release/EchoPlayer" "%{buildroot}%{_bindi
 install -Dm644 "%{project_root}/data/io.github.echoplayer.Desktop.desktop" "%{buildroot}%{_datadir}/applications/io.github.echoplayer.Desktop.desktop"
 install -Dm644 "%{project_root}/data/icons/hicolor/scalable/apps/io.github.echoplayer.Desktop.svg" "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.echoplayer.Desktop.svg"
 install -Dm644 "%{project_root}/data/icons/hicolor/symbolic/apps/io.github.echoplayer.Desktop-symbolic.svg" "%{buildroot}%{_datadir}/icons/hicolor/symbolic/apps/io.github.echoplayer.Desktop-symbolic.svg"
+install -Dm644 "%{project_root}/LICENSE" "%{buildroot}%{_datadir}/licenses/echoplayer/LICENSE"
 
 %check
 if command -v desktop-file-validate >/dev/null 2>&1; then
@@ -41,3 +42,4 @@ fi
 %attr(0644, root, root) %{_datadir}/applications/io.github.echoplayer.Desktop.desktop
 %attr(0644, root, root) %{_datadir}/icons/hicolor/scalable/apps/io.github.echoplayer.Desktop.svg
 %attr(0644, root, root) %{_datadir}/icons/hicolor/symbolic/apps/io.github.echoplayer.Desktop-symbolic.svg
+%license %attr(0644, root, root) %{_datadir}/licenses/echoplayer/LICENSE

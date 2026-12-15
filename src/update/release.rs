@@ -586,9 +586,19 @@ mod tests {
                     "size": 5242880
                 },
                 {
+                    "name": "echoplayer_0.2.0-1_arm64.deb",
+                    "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/echoplayer_0.2.0-1_arm64.deb",
+                    "size": 5100000
+                },
+                {
                     "name": "echoplayer-0.2.0-1.fc44.x86_64.rpm",
                     "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/echoplayer-0.2.0-1.fc44.x86_64.rpm",
                     "size": 5500000
+                },
+                {
+                    "name": "echoplayer-0.2.0-1.fc44.aarch64.rpm",
+                    "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/echoplayer-0.2.0-1.fc44.aarch64.rpm",
+                    "size": 5350000
                 },
                 {
                     "name": "SHA256SUMS.txt",
@@ -617,6 +627,26 @@ mod tests {
         assert_eq!(
             deb_release.package_asset.as_ref().map(|a| a.name.as_str()),
             Some("echoplayer_0.2.0-1_amd64.deb")
+        );
+
+        let arm_rpm_release =
+            parse_latest_release(&payload, PackageFormat::Rpm, "aarch64").unwrap();
+        assert_eq!(
+            arm_rpm_release
+                .package_asset
+                .as_ref()
+                .map(|a| a.name.as_str()),
+            Some("echoplayer-0.2.0-1.fc44.aarch64.rpm")
+        );
+
+        let arm_deb_release =
+            parse_latest_release(&payload, PackageFormat::Deb, "aarch64").unwrap();
+        assert_eq!(
+            arm_deb_release
+                .package_asset
+                .as_ref()
+                .map(|a| a.name.as_str()),
+            Some("echoplayer_0.2.0-1_arm64.deb")
         );
     }
 

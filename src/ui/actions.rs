@@ -50,6 +50,7 @@ impl Ui {
                     .website("https://github.com/qiyuezzz/EchoPlayer")
                     .issue_url("https://github.com/qiyuezzz/EchoPlayer/issues")
                     .application_icon(crate::APP_ID)
+                    .license_type(gtk::License::Gpl30)
                     .build();
                 dialog.present(Some(&ui.window));
             }

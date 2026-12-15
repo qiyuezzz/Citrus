@@ -72,8 +72,7 @@ pub(super) async fn charts(client: &qqmusic_api::Client) -> Result<Content> {
         .group
         .into_iter()
         .flat_map(|group| {
-            let group_name = group.name;
-            group.toplist.into_iter().filter_map(move |top| {
+            group.toplist.into_iter().filter_map(|top| {
                 (top.id > 0).then(|| {
                     let title = non_empty(top.name, "排行榜");
                     let cover = if !top.front_pic_url.is_empty() {
@@ -84,7 +83,7 @@ pub(super) async fn charts(client: &qqmusic_api::Client) -> Result<Content> {
                     Card {
                         target: Page::Chart(top.id.to_string(), title.clone(), top.period),
                         title,
-                        subtitle: group_name.clone(),
+                        subtitle: String::new(),
                         icon: "view-list-ordered-symbolic",
                         cover,
                     }

@@ -1,6 +1,24 @@
 # EchoPlayer
 
-用 Rust、GTK4、libadwaita 和 WebKitGTK 编写的 QQ 音乐桌面播放器。可搜索歌曲和歌单，浏览推荐歌单、分类、排行榜和新歌；支持 QQ 官方快捷登录（含本机已登录 QQ 点击头像一键授权）以及手机 QQ / 微信扫码登录，登录后凭据保存在系统凭据库（Secret Service）中，重启自动恢复登录。登录后可访问并管理自建与收藏歌单（新建、重命名、删除、添加或移除歌曲、收藏/取消收藏歌单）、收藏列表、每日 30 首、猜你喜欢和私人 FM。播放器支持暂停、进度、音量、播放队列、自动切歌、红心收藏及封面模糊渐变背景。
+**简体中文** | [English](README.en.md)
+
+用 Rust、GTK4、libadwaita 与 WebKitGTK 编写的第三方 Linux 原生 QQ 音乐桌面播放器。支持 QQ 快捷/扫码登录、乐库与歌单管理、实时同步歌词、MPRIS 桌面控制及专辑封面模糊渐变背景。
+
+> 注：本项目主要通过 Vibe Coding 方式由大语言模型产出。
+
+## 界面预览
+
+![主界面与导航侧栏](data/screenshots/main-sidebar.png)
+
+| 收起侧栏 | 排行榜 |
+| --- | --- |
+| ![收起侧栏](data/screenshots/main-compact-sidebar.png) | ![排行榜](data/screenshots/charts.png) |
+| 隐藏侧栏，专注浏览歌曲列表与同步歌词。 | 卡片网格浏览热门与地区榜单。 |
+
+| 歌词视图 | QQ 官方快捷登录 |
+| --- | --- |
+| ![歌词视图](data/screenshots/lyrics.png) | ![QQ 官方快捷登录](data/screenshots/login.png) |
+| 沉浸式封面模糊背景与居中滚动歌词。 | 支持本机 QQ 一键授权及扫码登录。 |
 
 ## 启动
 
@@ -9,8 +27,6 @@
 ```sh
 cargo run --locked
 ```
-
-从侧栏顶部的「主菜单」选择「登录 QQ 音乐」，推荐点击「QQ 快捷登录」打开官方授权窗口（支持本机已登录 QQ 点击头像一键授权或手机 QQ 扫码），也可以直接生成手机 QQ 或微信二维码扫码。登录成功后凭据会自动保存到系统凭据库，下次启动自动登录；在「偏好设置」（`Ctrl+,`）中可开关专辑封面模糊渐变背景、记住窗口大小、关闭窗口后继续播放、顶部栏歌词同步以及启动自动检查更新；也可以在主菜单点击「检查更新」查看 GitHub Releases 新版本、下载校验 `.rpm`/`.deb` 安装包并打开安装程序。点击「搜索」按钮或按 `Ctrl+F` 展开搜索栏，输入关键词并按 Enter 搜索；可通过左上角按钮随时收起或展开导航侧栏。右侧「正在播放」面板提供大封面、进度条、红心收藏、添加到歌单、音量与播放队列控制，窄窗口会自动切换为底部紧凑播放条。在歌曲行点击或按 Enter 播放，在自建歌单中可通过歌曲行菜单移除歌曲；在左侧栏与歌单页面支持新建、重命名、删除自建歌单以及收藏/取消收藏公开歌单。音源由 QQ 音乐按账号权限和曲目提供，只有试听音源时播放器会标注「试听」。
 
 ## 开发导航
 
@@ -68,6 +84,15 @@ sudo apt install ./target/debian/echoplayer_*.deb
 
 1. 更新 `Cargo.toml` 中的 `version` 并提交；
 2. 创建并推送与版本号对应的 tag（例如 `git tag v0.1.0 && git push origin v0.1.0`）；
-3. GitHub Actions 会自动在 `ubuntu-24.04` 和 `fedora:44` 容器中分别打包 `.deb` 与 `.rpm`，生成 `SHA256SUMS.txt` 并发布到 GitHub Releases。
+3. GitHub Actions 会自动在 `ubuntu-24.04`、`ubuntu-24.04-arm` 与 `fedora:44` 容器中分别打包 x86_64 与 ARM64 架构的 `.deb` 和 `.rpm`，生成 `SHA256SUMS.txt` 并发布到 GitHub Releases。
 
 也可以在 GitHub Actions 页面手动触发 `workflow_dispatch` 进行试构建（产物保存在 workflow artifacts，不会发布 Release）。
+
+## 致谢
+
+- QQ 音乐接口能力基于 [YAQMC/qm-api-rs](https://github.com/YAQMC/qm-api-rs)（`GPL-3.0-or-later`）。
+- 界面风格与专辑封面动态背景的设计灵感参考了 [Amberol](https://gitlab.gnome.org/World/amberol)。
+
+## 许可证
+
+本项目基于 [GNU General Public License v3.0 or later](LICENSE)（`GPL-3.0-or-later`）开源。本项目为非官方第三方客户端，与腾讯或 QQ 音乐无任何关联。
