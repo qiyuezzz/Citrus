@@ -209,99 +209,104 @@ impl Settings {
     }
 }
 
+fn switch_row(
+    ui: &Rc<Ui>,
+    icon: &str,
+    title: &str,
+    tooltip: Option<&str>,
+    active: bool,
+    on_toggle: impl Fn(&Ui, bool) + 'static,
+) -> adw::SwitchRow {
+    let row = adw::SwitchRow::builder()
+        .title(title)
+        .active(active)
+        .build();
+    row.add_prefix(&gtk::Image::from_icon_name(icon));
+    if let Some(tooltip) = tooltip {
+        row.set_tooltip_text(Some(tooltip));
+    }
+    let weak_ui = Rc::downgrade(ui);
+    row.connect_active_notify(move |row| {
+        if let Some(ui) = weak_ui.upgrade() {
+            on_toggle(&ui, row.is_active());
+        }
+    });
+    row
+}
+
 pub fn show(ui: &Rc<Ui>) {
-    let dialog = adw::PreferencesDialog::builder().title("偏好设置").build();
+    let dialog = adw::PreferencesDialog::builder()
+        .title("偏好设置")
+        .content_width(480)
+        .content_height(500)
+        .build();
     let page = adw::PreferencesPage::builder()
-        .title("外观")
+        .title("常规")
         .icon_name("preferences-desktop-appearance-symbolic")
         .build();
-    let group = adw::PreferencesGroup::builder()
-        .title("外观")
-        .description("自定义播放器视觉效果")
-        .build();
 
-    let gradient_row = adw::SwitchRow::builder()
-        .title("封面动态渐变背景")
-        .subtitle("根据当前播放歌曲的专辑封面提取主色调，为窗口呈现柔和渐变背景")
-        .active(ui.theme.is_enabled())
-        .build();
-
-    let weak_ui = Rc::downgrade(ui);
-    gradient_row.connect_active_notify(move |row| {
-        if let Some(ui) = weak_ui.upgrade() {
-            ui.set_cover_gradient(row.is_active());
-        }
-    });
-
-    group.add(&gradient_row);
-
-    let remember_size_row = adw::SwitchRow::builder()
-        .title("记住窗口大小")
-        .subtitle("下次启动时恢复上次关闭时的窗口尺寸和最大化状态")
-        .active(ui.remember_window_size())
-        .build();
-    let weak_ui_size = Rc::downgrade(ui);
-    remember_size_row.connect_active_notify(move |row| {
-        if let Some(ui) = weak_ui_size.upgrade() {
-            ui.set_remember_window_size(row.is_active());
-        }
-    });
-    group.add(&remember_size_row);
-    page.add(&group);
-
-    let integration_group = adw::PreferencesGroup::builder()
-        .title("播放与系统集成")
-        .build();
-    let background_row = adw::SwitchRow::builder()
-        .title("关闭窗口后继续播放")
-        .subtitle("关闭主窗口时隐藏到后台保持运行，可通过应用图标或系统媒体控制重新打开；按 Ctrl+Q 或菜单中的「退出」可彻底退出")
-        .active(ui.play_in_background())
-        .build();
-    let weak_ui_background = Rc::downgrade(ui);
-    background_row.connect_active_notify(move |row| {
-        if let Some(ui) = weak_ui_background.upgrade() {
-            ui.set_play_in_background(row.is_active());
-        }
-    });
-    integration_group.add(&background_row);
-
-    let top_bar_row = adw::SwitchRow::builder()
-        .title("顶部栏同步显示歌词")
-        .subtitle("播放时通过 MPRIS 同步当前句歌词，在 GNOME 顶部栏及媒体控制扩展中显示")
-        .active(ui.top_bar_lyrics())
-        .build();
-    let weak_ui_lyrics = Rc::downgrade(ui);
-    top_bar_row.connect_active_notify(move |row| {
-        if let Some(ui) = weak_ui_lyrics.upgrade() {
-            ui.set_top_bar_lyrics(row.is_active());
-        }
-    });
-    integration_group.add(&top_bar_row);
-    page.add(&integration_group);
+    let general_group = adw::PreferencesGroup::builder().title("常规").build();
+    general_group.add(&switch_row(
+        ui,
+        "image-x-generic-symbolic",
+        "封面动态渐变背景",
+        None,
+        ui.theme.is_enabled(),
+        |ui, enabled| ui.set_cover_gradient(enabled),
+    ));
+    general_group.add(&switch_row(
+        ui,
+        "window-restore-symbolic",
+        "记住窗口大小",
+        None,
+        ui.remember_window_size(),
+        |ui, enabled| ui.set_remember_window_size(enabled),
+    ));
+    general_group.add(&switch_row(
+        ui,
+        "media-playback-start-symbolic",
+        "关闭窗口后继续播放",
+        Some("关闭主窗口时隐藏到后台运行，按 Ctrl+Q 或从菜单「退出」可彻底关闭"),
+        ui.play_in_background(),
+        |ui, enabled| ui.set_play_in_background(enabled),
+    ));
+    general_group.add(&switch_row(
+        ui,
+        "format-justify-left-symbolic",
+        "顶部栏同步显示歌词",
+        Some("播放时通过 MPRIS 在桌面顶部栏同步当前歌词"),
+        ui.top_bar_lyrics(),
+        |ui, enabled| ui.set_top_bar_lyrics(enabled),
+    ));
+    page.add(&general_group);
 
     let update_group = adw::PreferencesGroup::builder().title("更新").build();
-    let auto_update_row = adw::SwitchRow::builder()
-        .title("启动时自动检查更新")
-        .subtitle("打开应用时在后台检查 GitHub Releases 是否有新版本")
-        .active(ui.auto_check_updates())
-        .build();
-    let weak_ui_auto_update = Rc::downgrade(ui);
-    auto_update_row.connect_active_notify(move |row| {
-        if let Some(ui) = weak_ui_auto_update.upgrade() {
-            ui.set_auto_check_updates(row.is_active());
-        }
-    });
-    update_group.add(&auto_update_row);
+    update_group.add(&switch_row(
+        ui,
+        "view-refresh-symbolic",
+        "启动时自动检查更新",
+        None,
+        ui.auto_check_updates(),
+        |ui, enabled| ui.set_auto_check_updates(enabled),
+    ));
 
+    let version_label = gtk::Label::new(Some(&format!("v{}", env!("CARGO_PKG_VERSION"))));
+    version_label.add_css_class("dim-label");
+    version_label.add_css_class("numeric");
     let check_now_btn = gtk::Button::with_label("立即检查");
-    check_now_btn.add_css_class("pill");
     check_now_btn.set_valign(gtk::Align::Center);
+    let check_suffix = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    check_suffix.set_valign(gtk::Align::Center);
+    check_suffix.append(&version_label);
+    check_suffix.append(&check_now_btn);
+
     let check_now_row = adw::ActionRow::builder()
         .title("检查更新")
-        .subtitle(format!("当前版本 v{}", env!("CARGO_PKG_VERSION")))
         .activatable_widget(&check_now_btn)
         .build();
-    check_now_row.add_suffix(&check_now_btn);
+    check_now_row.add_prefix(&gtk::Image::from_icon_name("software-update-available-symbolic"));
+    check_now_row.add_suffix(&check_suffix);
+
     let weak_ui_check = Rc::downgrade(ui);
     let weak_dialog = dialog.downgrade();
     check_now_btn.connect_clicked(move |_| {

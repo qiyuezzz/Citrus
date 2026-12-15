@@ -41,25 +41,30 @@ fn build_volume_popover(
     let mute_button = icon_button("audio-volume-medium-symbolic", "静音 / 取消静音");
     mute_button.add_css_class("flat");
     mute_button.add_css_class("circular");
-    let volume = gtk::Scale::new(gtk::Orientation::Horizontal, Some(adjustment));
+    mute_button.set_halign(gtk::Align::Center);
+    let volume = gtk::Scale::new(gtk::Orientation::Vertical, Some(adjustment));
+    volume.set_inverted(true);
     volume.set_draw_value(false);
-    volume.set_width_request(150);
-    volume.set_valign(gtk::Align::Center);
+    volume.set_height_request(136);
+    volume.set_halign(gtk::Align::Center);
     volume.update_property(&[gtk::accessible::Property::Label("音量")]);
     let volume_label = label("70%", "caption");
     volume_label.add_css_class("dim-label");
     volume_label.add_css_class("numeric");
     volume_label.set_width_chars(4);
-    volume_label.set_xalign(1.0);
-    let volume_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    volume_label.set_xalign(0.5);
+    volume_label.set_halign(gtk::Align::Center);
+    let volume_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    volume_box.set_halign(gtk::Align::Center);
     volume_box.add_css_class("volume-popover-box");
-    volume_box.append(&mute_button);
-    volume_box.append(&volume);
     volume_box.append(&volume_label);
+    volume_box.append(&volume);
+    volume_box.append(&mute_button);
     let volume_popover = gtk::Popover::builder().child(&volume_box).build();
     let volume_button = gtk::MenuButton::builder()
         .icon_name("audio-volume-medium-symbolic")
         .tooltip_text("音量")
+        .direction(gtk::ArrowType::Up)
         .popover(&volume_popover)
         .build();
     volume_button.add_css_class("flat");

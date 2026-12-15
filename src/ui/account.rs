@@ -65,18 +65,8 @@ impl Ui {
         self.account_epoch.set(epoch);
         self.restoring_account.set(false);
         let logged_in = account.is_some();
-        if let Some(header) = self.account_header.borrow().as_ref() {
-            header.apply(account.as_ref());
-        }
+        self.sidebar_account.apply(account.as_ref());
         self.account.replace(account);
-        self.account_actions.remove_all();
-        let caption = if logged_in {
-            "管理 QQ 音乐账号"
-        } else {
-            "登录 QQ 音乐"
-        };
-        self.account_actions
-            .append(Some(caption), Some("win.qq-account"));
         if logged_in {
             self.update_liked();
             self.refresh_sidebar_playlists(true);
@@ -103,9 +93,7 @@ impl Ui {
                 if let Some(account) = ui.account.borrow_mut().as_mut() {
                     account.avatar = Some(texture.clone());
                 }
-                if let Some(header) = ui.account_header.borrow().as_ref() {
-                    header.avatar.set_custom_image(Some(&texture));
-                }
+                ui.sidebar_account.avatar.set_custom_image(Some(&texture));
             }
         });
     }

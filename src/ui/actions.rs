@@ -310,11 +310,7 @@ impl Ui {
             #[weak(rename_to = ui)]
             self,
             move |menu| {
-                let (popover, header) = {
-                    let account = ui.account.borrow();
-                    super::build_primary_popover(&ui.account_menu, account.as_ref())
-                };
-                ui.account_header.replace(Some(header));
+                let popover = super::build_primary_popover(&ui.primary_menu_model);
                 menu.set_popover(Some(&popover));
             }
         ));

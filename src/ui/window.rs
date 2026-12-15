@@ -1,6 +1,6 @@
 //! 组装主窗口、导航栏和播放区域，初始化界面状态并连接交互事件。
 
-use super::{Ui, column, icon_button, label, primary_menu_button};
+use super::{SidebarAccountButton, Ui, column, icon_button, label, primary_menu_button};
 use crate::api::Api;
 use crate::catalog::Page;
 use crate::player::Player;
@@ -10,6 +10,10 @@ use adw::prelude::*;
 use gtk::{gio, glib, pango};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+// 断点需高于双列歌单的最小内容宽度（约 508px），避免窄化窗口时先跳成单列再跳回双列。
+const MEDIUM_BREAKPOINT_SP: i32 = 1060;
+const COMPACT_BREAKPOINT_SP: i32 = 860;
 
 impl Ui {
     pub fn new(app: &adw::Application, api: Api, runtime: tokio::runtime::Handle) -> Rc<Self> {
@@ -85,25 +89,19 @@ impl Ui {
             .revealed(false)
             .build();
 
-        let account_menu = gio::Menu::new();
-        let profile_item = gio::MenuItem::new(None, None);
-        profile_item.set_attribute_value("custom", Some(&"account-profile".to_variant()));
-        account_menu.append_item(&profile_item);
-        let account_actions = gio::Menu::new();
-        account_actions.append(Some("登录 QQ 音乐"), Some("win.qq-account"));
-        account_menu.append_section(None, &account_actions);
-        let app_actions = gio::Menu::new();
-        app_actions.append(Some("偏好设置"), Some("win.preferences"));
-        app_actions.append(Some("检查更新"), Some("win.check-updates"));
-        app_actions.append(Some("关于 EchoPlayer"), Some("win.about"));
-        app_actions.append(Some("退出"), Some("app.quit"));
-        account_menu.append_section(None, &app_actions);
+        let primary_menu_model = gio::Menu::new();
+        primary_menu_model.append(Some("偏好设置"), Some("win.preferences"));
+        primary_menu_model.append(Some("检查更新"), Some("win.check-updates"));
+        primary_menu_model.append(Some("关于 EchoPlayer"), Some("win.about"));
+        primary_menu_model.append(Some("退出"), Some("app.quit"));
 
         let sidebar_header = adw::HeaderBar::builder()
-            .show_title(true)
+            .show_title(false)
             .show_end_title_buttons(false)
             .build();
+        let sidebar_account = SidebarAccountButton::new();
         let sidebar_menu = primary_menu_button();
+        sidebar_header.pack_start(&sidebar_account.button);
         sidebar_header.pack_end(&sidebar_menu);
 
         let sidebar_list = gtk::ListBox::new();
@@ -341,14 +339,17 @@ impl Ui {
             .sync_create()
             .build();
 
+        // 两个断点均在中间栏仍能容纳双列歌曲前触发，避免缩小窗口时先变单列又跳回双列。
         let medium = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse("max-width: 980sp").expect("有效的中等宽度断点"),
+            adw::BreakpointCondition::parse(&format!("max-width: {MEDIUM_BREAKPOINT_SP}sp"))
+                .expect("有效的中等宽度断点"),
         );
         medium.add_setter(&split, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(medium);
 
         let compact = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse("max-width: 760sp").expect("有效的窄窗口断点"),
+            adw::BreakpointCondition::parse(&format!("max-width: {COMPACT_BREAKPOINT_SP}sp"))
+                .expect("有效的窄窗口断点"),
         );
         compact.add_setter(&split, "collapsed", Some(&true.to_value()));
         compact.add_setter(&player.side_panel, "visible", Some(&false.to_value()));
@@ -421,10 +422,9 @@ impl Ui {
             account_epoch: Cell::new(0),
             restoring_account: Cell::new(false),
             artwork_cache: Default::default(),
+            sidebar_account,
             sidebar_menu,
-            account_menu,
-            account_actions,
-            account_header: RefCell::new(None),
+            primary_menu_model,
             toasts,
             toast: RefCell::new(None),
             window_stack,
@@ -475,5 +475,29 @@ impl Ui {
 
         ui.connect(app);
         ui
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COMPACT_BREAKPOINT_SP, MEDIUM_BREAKPOINT_SP};
+    use crate::settings::{DEFAULT_WINDOW_WIDTH, MIN_WINDOW_WIDTH};
+
+    #[test]
+    fn breakpoints_preserve_two_columns_until_pane_collapses() {
+        const TWO_COLUMN_MIN_CONTENT_WIDTH: i32 = 508;
+        const SIDE_PANEL_WIDTH: i32 = 321;
+        const MAX_SIDEBAR_WIDTH: i32 = 220;
+
+        const {
+            assert!(DEFAULT_WINDOW_WIDTH > MEDIUM_BREAKPOINT_SP);
+            assert!(MEDIUM_BREAKPOINT_SP > COMPACT_BREAKPOINT_SP);
+            assert!(COMPACT_BREAKPOINT_SP > MIN_WINDOW_WIDTH);
+            assert!(
+                MEDIUM_BREAKPOINT_SP - MAX_SIDEBAR_WIDTH - SIDE_PANEL_WIDTH
+                    >= TWO_COLUMN_MIN_CONTENT_WIDTH
+            );
+            assert!(COMPACT_BREAKPOINT_SP - SIDE_PANEL_WIDTH >= TWO_COLUMN_MIN_CONTENT_WIDTH);
+        }
     }
 }

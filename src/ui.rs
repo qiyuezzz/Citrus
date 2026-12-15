@@ -73,10 +73,9 @@ pub struct Ui {
     account_epoch: Cell<u64>,
     restoring_account: Cell<bool>,
     artwork_cache: Rc<artwork::ArtworkCache>,
+    sidebar_account: SidebarAccountButton,
     sidebar_menu: gtk::MenuButton,
-    account_menu: gio::Menu,
-    account_actions: gio::Menu,
-    account_header: RefCell<Option<AccountMenuHeader>>,
+    primary_menu_model: gio::Menu,
     toasts: adw::ToastOverlay,
     toast: RefCell<Option<adw::Toast>>,
     window_stack: gtk::Stack,
@@ -299,33 +298,61 @@ impl Ui {
     }
 }
 
-struct AccountMenuHeader {
-    row: gtk::Box,
+struct SidebarAccountButton {
+    button: gtk::Button,
     avatar: adw::Avatar,
     name: gtk::Label,
 }
 
-impl AccountMenuHeader {
+impl SidebarAccountButton {
     fn new() -> Self {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 9);
-        row.add_css_class("account-summary");
-        row.set_visible(false);
-        let avatar = adw::Avatar::new(32, None, true);
-        let name = label("", "heading");
-        name.set_max_width_chars(24);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.set_valign(gtk::Align::Center);
+        let avatar = adw::Avatar::new(26, None, true);
+        let name = label("未登录", "sidebar-account-name");
+        name.set_max_width_chars(12);
         row.append(&avatar);
         row.append(&name);
-        Self { row, avatar, name }
+
+        let button = gtk::Button::builder()
+            .child(&row)
+            .action_name("win.qq-account")
+            .valign(gtk::Align::Center)
+            .build();
+        button.add_css_class("flat");
+        button.add_css_class("sidebar-account-button");
+
+        let account_button = Self {
+            button,
+            avatar,
+            name,
+        };
+        account_button.apply(None);
+        account_button
     }
 
     fn apply(&self, account: Option<&Account>) {
-        let name = account.map(|a| a.name.as_str());
-        self.name.set_text(name.unwrap_or_default());
-        self.name.set_tooltip_text(name);
-        self.avatar.set_text(name);
-        self.avatar
-            .set_custom_image(account.and_then(|a| a.avatar.as_ref()));
-        self.row.set_visible(account.is_some());
+        match account {
+            Some(account) => {
+                self.name.set_text(&account.name);
+                self.name.remove_css_class("dim-label");
+                self.avatar.set_text(Some(&account.name));
+                self.avatar.set_custom_image(account.avatar.as_ref());
+                self.button
+                    .set_tooltip_text(Some(&format!("{} · 管理 QQ 音乐账号", account.name)));
+                self.button
+                    .update_property(&[gtk::accessible::Property::Label("管理 QQ 音乐账号")]);
+            }
+            None => {
+                self.name.set_text("未登录");
+                self.name.add_css_class("dim-label");
+                self.avatar.set_text(None);
+                self.avatar.set_custom_image(None::<&gdk::Paintable>);
+                self.button.set_tooltip_text(Some("登录 QQ 音乐"));
+                self.button
+                    .update_property(&[gtk::accessible::Property::Label("登录 QQ 音乐")]);
+            }
+        }
     }
 }
 
@@ -338,15 +365,8 @@ fn primary_menu_button() -> gtk::MenuButton {
     menu
 }
 
-fn build_primary_popover(
-    model: &gio::Menu,
-    account: Option<&Account>,
-) -> (gtk::PopoverMenu, AccountMenuHeader) {
-    let popover = gtk::PopoverMenu::from_model(Some(model));
-    let header = AccountMenuHeader::new();
-    header.apply(account);
-    popover.add_child(&header.row, "account-profile");
-    (popover, header)
+fn build_primary_popover(model: &gio::Menu) -> gtk::PopoverMenu {
+    gtk::PopoverMenu::from_model(Some(model))
 }
 
 pub(super) fn remaining_auto_pages(loaded_pages: usize) -> usize {
@@ -382,9 +402,6 @@ mod tests {
 
         adw::init().unwrap();
         let model = gio::Menu::new();
-        let profile = gio::MenuItem::new(None, None);
-        profile.set_attribute_value("custom", Some(&"account-profile".to_variant()));
-        model.append_item(&profile);
         model.append(Some("偏好设置"), Some("win.preferences"));
 
         let menu = super::primary_menu_button();
@@ -392,7 +409,7 @@ mod tests {
         assert!(menu.popover().is_none());
 
         menu.set_create_popup_func(move |btn| {
-            let (popover, _header) = super::build_primary_popover(&model, None);
+            let popover = super::build_primary_popover(&model);
             btn.set_popover(Some(&popover));
         });
         assert!(menu.is_sensitive());
