@@ -2,7 +2,7 @@
 
 use crate::{
     catalog::{Page, Track},
-    ui::{Ui, clear_list, column, icon_button, label},
+    ui::{LoadingSpinner, Ui, clear_list, column, icon_button, label},
 };
 use adw::prelude::*;
 use gtk::glib;
@@ -58,7 +58,7 @@ impl Ui {
             }
         ));
 
-        let spinner = gtk::Spinner::new();
+        let spinner = LoadingSpinner::new();
         spinner.set_size_request(28, 28);
         let loading_label = label("正在加载歌单…", "dim-label");
         loading_label.set_halign(gtk::Align::Center);

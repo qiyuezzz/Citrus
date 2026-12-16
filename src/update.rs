@@ -20,7 +20,7 @@ use release::{
     format_release_notes_markup,
 };
 
-use crate::ui::{Ui, column, label};
+use crate::ui::{LoadingSpinner, Ui, column, label};
 
 pub fn schedule_startup_check(ui: &Rc<Ui>) {
     if !ui.auto_check_updates() {
@@ -60,7 +60,7 @@ struct UpdateDialog {
     ui: Weak<Ui>,
     closed: Cell<bool>,
     stack: gtk::Stack,
-    spinner: gtk::Spinner,
+    spinner: LoadingSpinner,
     generation: Cell<u64>,
     download_abort: RefCell<Option<tokio::task::AbortHandle>>,
     current_release: RefCell<Option<ReleaseInfo>>,
@@ -119,7 +119,7 @@ fn present_dialog(ui: &Rc<Ui>, initial_release: Option<ReleaseInfo>) {
     let checking_box = column(12);
     checking_box.set_halign(gtk::Align::Center);
     checking_box.set_valign(gtk::Align::Center);
-    let spinner = gtk::Spinner::new();
+    let spinner = LoadingSpinner::new();
     spinner.set_size_request(32, 32);
     let checking_title = label("正在检查更新…", "title-3");
     checking_title.set_halign(gtk::Align::Center);

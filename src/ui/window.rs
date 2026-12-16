@@ -1,7 +1,8 @@
 //! 组装主窗口、导航栏和播放区域，初始化界面状态并连接交互事件。
 
 use super::{
-    SidebarAccountButton, Ui, build_radio_menu, column, icon_button, label, primary_menu_button,
+    LoadingSpinner, SidebarAccountButton, Ui, build_radio_menu, column, icon_button, label,
+    primary_menu_button,
 };
 use crate::api::Api;
 use crate::catalog::{LocalTab, Page};
@@ -331,7 +332,7 @@ impl Ui {
         inline_spinner_box.add_css_class("content-footer-bar");
         inline_spinner_box.set_halign(gtk::Align::Center);
         inline_spinner_box.set_visible(false);
-        let inline_spinner = gtk::Spinner::new();
+        let inline_spinner = LoadingSpinner::new();
         let inline_loading_label = label("正在加载…", "dim-label");
         inline_spinner_box.append(&inline_spinner);
         inline_spinner_box.append(&inline_loading_label);
@@ -347,7 +348,7 @@ impl Ui {
         let loading_box = column(12);
         loading_box.set_valign(gtk::Align::Center);
         loading_box.set_halign(gtk::Align::Center);
-        let page_spinner = gtk::Spinner::new();
+        let page_spinner = LoadingSpinner::new();
         page_spinner.set_size_request(32, 32);
         let loading_label = label("正在加载…", "dim-label");
         loading_label.set_halign(gtk::Align::Center);

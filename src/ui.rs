@@ -32,7 +32,8 @@ use crate::{
 };
 
 pub use widgets::{
-    artwork_box, clear, clear_list, column, icon_button, label, popover_action_button,
+    LoadingSpinner, artwork_box, clear, clear_list, column, icon_button, label,
+    popover_action_button,
 };
 
 const MAX_AUTO_PAGES: usize = 20;
@@ -113,10 +114,10 @@ pub struct Ui {
     sidebar_playlist_request: Cell<u64>,
     content_stack: gtk::Stack,
     status_page: adw::StatusPage,
-    page_spinner: gtk::Spinner,
+    page_spinner: LoadingSpinner,
     loading_label: gtk::Label,
     inline_spinner_box: gtk::Box,
-    inline_spinner: gtk::Spinner,
+    inline_spinner: LoadingSpinner,
     sub_header_row: gtk::Box,
     intro: gtk::Label,
     home: gtk::Button,
