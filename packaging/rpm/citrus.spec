@@ -1,6 +1,6 @@
 %global debug_package %{nil}
 
-%{!?pkg_version:%global pkg_version 0.4.0}
+%{!?pkg_version:%global pkg_version 0.5.0}
 %{!?pkg_release:%global pkg_release 1}
 
 Name:           citrus

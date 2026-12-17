@@ -46,20 +46,25 @@
     <screenshot type="default">
       <caption>Main window with compact layout and synced lyrics</caption>
       <caption xml:lang="zh_CN">主窗口紧凑布局与同步歌词面板</caption>
-      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.4.0/data/screenshots/main-compact-sidebar.png</image>
+      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.5.0/data/screenshots/main-compact-sidebar.png</image>
     </screenshot>
     <screenshot>
       <caption>Full-window synced lyrics view with blurred album-art background</caption>
       <caption xml:lang="zh_CN">沉浸式专辑封面模糊背景与居中滚动歌词</caption>
-      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.4.0/data/screenshots/lyrics.png</image>
+      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.5.0/data/screenshots/lyrics.png</image>
     </screenshot>
     <screenshot>
       <caption>Charts grid view</caption>
       <caption xml:lang="zh_CN">排行榜卡片网格视图</caption>
-      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.4.0/data/screenshots/charts.png</image>
+      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.5.0/data/screenshots/charts.png</image>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.5.0" date="2026-12-18">
+      <description>
+        <p>Renamed the application to Citrus with Flatpak and Flathub packaging support, replaced GtkSpinner with a frame-clock drawn loading indicator, and unified window breakpoints and sidebar widths to px for consistent default layout under text scaling.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-16">
       <description>
         <p>Added local music library scanning, offline favorites and playlists, M3U/M3U8 import, playback session restore, and artist browsing.</p>
