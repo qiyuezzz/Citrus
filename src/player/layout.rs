@@ -188,6 +188,7 @@ impl Player {
         let side_panel = adw::Clamp::builder()
             .maximum_size(320)
             .tightening_threshold(320)
+            .unit(adw::LengthUnit::Px)
             .width_request(320)
             .hexpand(false)
             .child(&side_toolbar)

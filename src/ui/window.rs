@@ -15,8 +15,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 // 断点需高于双列歌单的最小内容宽度（约 508px），避免窄化窗口时先跳成单列再跳回双列。
-const MEDIUM_BREAKPOINT_SP: i32 = 1060;
-const COMPACT_BREAKPOINT_SP: i32 = 860;
+const MEDIUM_BREAKPOINT_PX: i32 = 1060;
+const COMPACT_BREAKPOINT_PX: i32 = 860;
 
 impl Ui {
     pub fn new(app: &adw::Application, api: Api, runtime: tokio::runtime::Handle) -> Rc<Self> {
@@ -388,6 +388,7 @@ impl Ui {
             .content(&main_panes)
             .min_sidebar_width(190.0)
             .max_sidebar_width(220.0)
+            .sidebar_width_unit(adw::LengthUnit::Px)
             .sidebar_width_fraction(0.20)
             .build();
         sidebar_toggle
@@ -398,14 +399,14 @@ impl Ui {
 
         // 两个断点均在中间栏仍能容纳双列歌曲前触发，避免缩小窗口时先变单列又跳回双列。
         let medium = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse(&format!("max-width: {MEDIUM_BREAKPOINT_SP}sp"))
+            adw::BreakpointCondition::parse(&format!("max-width: {MEDIUM_BREAKPOINT_PX}px"))
                 .expect("有效的中等宽度断点"),
         );
         medium.add_setter(&split, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(medium);
 
         let compact = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse(&format!("max-width: {COMPACT_BREAKPOINT_SP}sp"))
+            adw::BreakpointCondition::parse(&format!("max-width: {COMPACT_BREAKPOINT_PX}px"))
                 .expect("有效的窄窗口断点"),
         );
         compact.add_setter(&split, "collapsed", Some(&true.to_value()));
@@ -548,7 +549,7 @@ impl Ui {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMPACT_BREAKPOINT_SP, MEDIUM_BREAKPOINT_SP};
+    use super::{COMPACT_BREAKPOINT_PX, MEDIUM_BREAKPOINT_PX};
     use crate::settings::{DEFAULT_WINDOW_WIDTH, MIN_WINDOW_WIDTH};
 
     #[test]
@@ -558,14 +559,14 @@ mod tests {
         const MAX_SIDEBAR_WIDTH: i32 = 220;
 
         const {
-            assert!(DEFAULT_WINDOW_WIDTH > MEDIUM_BREAKPOINT_SP);
-            assert!(MEDIUM_BREAKPOINT_SP > COMPACT_BREAKPOINT_SP);
-            assert!(COMPACT_BREAKPOINT_SP > MIN_WINDOW_WIDTH);
+            assert!(DEFAULT_WINDOW_WIDTH > MEDIUM_BREAKPOINT_PX);
+            assert!(MEDIUM_BREAKPOINT_PX > COMPACT_BREAKPOINT_PX);
+            assert!(COMPACT_BREAKPOINT_PX > MIN_WINDOW_WIDTH);
             assert!(
-                MEDIUM_BREAKPOINT_SP - MAX_SIDEBAR_WIDTH - SIDE_PANEL_WIDTH
+                MEDIUM_BREAKPOINT_PX - MAX_SIDEBAR_WIDTH - SIDE_PANEL_WIDTH
                     >= TWO_COLUMN_MIN_CONTENT_WIDTH
             );
-            assert!(COMPACT_BREAKPOINT_SP - SIDE_PANEL_WIDTH >= TWO_COLUMN_MIN_CONTENT_WIDTH);
+            assert!(COMPACT_BREAKPOINT_PX - SIDE_PANEL_WIDTH >= TWO_COLUMN_MIN_CONTENT_WIDTH);
         }
     }
 }
