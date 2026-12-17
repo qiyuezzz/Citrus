@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn scans_recursively_deduplicates_and_reuses_cache() {
         let base = std::env::temp_dir().join(format!(
-            "echoplayer-scan-test-{}",
+            "citrus-scan-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

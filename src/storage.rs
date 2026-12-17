@@ -7,7 +7,7 @@ use std::{
 };
 
 pub fn data_file(name: &str) -> PathBuf {
-    gtk::glib::user_data_dir().join("echoplayer").join(name)
+    gtk::glib::user_data_dir().join("citrus").join(name)
 }
 
 pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {

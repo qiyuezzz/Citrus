@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn loads_sidecar_lrc_case_insensitively() {
         let dir = std::env::temp_dir().join(format!(
-            "echoplayer-lrc-test-{}",
+            "citrus-lrc-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

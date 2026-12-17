@@ -1,4 +1,4 @@
-//! EchoPlayer 应用入口。初始化资源和网络运行时，在 GTK 主线程管理窗口及播放器的生命周期。
+//! Citrus 应用入口。初始化资源和网络运行时，在 GTK 主线程管理窗口及播放器的生命周期。
 
 mod api;
 #[cfg(test)]
@@ -21,16 +21,27 @@ use std::{cell::RefCell, rc::Rc, sync::Once};
 
 use gtk::{gdk, gio, glib, prelude::*};
 
-pub const APP_ID: &str = "io.github.echoplayer.Desktop";
-const RESOURCE_ICON_PATH: &str = "/io/github/echoplayer/Desktop/icons";
+pub const APP_ID: &str = "io.github.qiyuezzz.Citrus";
+const RESOURCE_ICON_PATH: &str = "/io/github/qiyuezzz/Citrus/icons";
 static REGISTER_RESOURCES: Once = Once::new();
+
+pub fn is_flatpak() -> bool {
+    updates_managed_externally(
+        cfg!(feature = "flatpak"),
+        std::path::Path::new("/.flatpak-info").exists(),
+    )
+}
+
+fn updates_managed_externally(flatpak_feature: bool, has_flatpak_info: bool) -> bool {
+    flatpak_feature || has_flatpak_info
+}
 
 /// 每个进程只注册一次编译进程序的 GResource 资源包。
 fn register_resources() {
     REGISTER_RESOURCES.call_once(|| {
         let bytes = glib::Bytes::from_static(include_bytes!(concat!(
             env!("OUT_DIR"),
-            "/echoplayer.gresource"
+            "/citrus.gresource"
         )));
         let resource = gio::Resource::from_data(&bytes).expect("无法加载内嵌应用图标资源");
         gio::resources_register(&resource);
@@ -141,5 +152,13 @@ mod tests {
         assert!(!css.contains("popover:not(.osd) > arrow"));
         assert!(css.contains("dialog-host > dialog sheet"));
         assert!(css.contains("window.dialog-window"));
+    }
+
+    #[test]
+    fn detects_flatpak_external_update_management() {
+        assert!(!updates_managed_externally(false, false));
+        assert!(updates_managed_externally(true, false));
+        assert!(updates_managed_externally(false, true));
+        assert!(updates_managed_externally(true, true));
     }
 }

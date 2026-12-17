@@ -18,7 +18,7 @@ Usage: packaging/build-rpm.sh [--offline] [--skip-build]
 
 Options:
   --offline     Pass --offline to cargo build
-  --skip-build  Reuse existing target/release/EchoPlayer without running cargo build
+  --skip-build  Reuse existing target/release/citrus without running cargo build
 
 Environment:
   PKG_RELEASE   RPM release number (default: 1)
@@ -65,7 +65,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     (cd "$ROOT_DIR" && cargo "${BUILD_ARGS[@]}")
 fi
 
-BINARY_PATH="$ROOT_DIR/target/release/EchoPlayer"
+BINARY_PATH="$ROOT_DIR/target/release/citrus"
 if [[ ! -x "$BINARY_PATH" ]]; then
     echo "Missing release binary at $BINARY_PATH" >&2
     exit 1
@@ -83,7 +83,7 @@ rpmbuild -bb \
     --define "project_root $ROOT_DIR" \
     --define "pkg_version $RPM_VERSION" \
     --define "pkg_release $PKG_RELEASE" \
-    "$ROOT_DIR/packaging/rpm/echoplayer.spec"
+    "$ROOT_DIR/packaging/rpm/citrus.spec"
 
 shopt -s nullglob
 RPMS=("$RPM_TOPDIR"/RPMS/*/*.rpm)

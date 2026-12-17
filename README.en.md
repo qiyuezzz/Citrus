@@ -1,4 +1,4 @@
-# EchoPlayer
+# Citrus
 
 [简体中文](README.md) | **English**
 
@@ -8,11 +8,9 @@ An unofficial third-party native Linux desktop player for QQ Music built with Ru
 
 ## Screenshots
 
-![Main window with navigation sidebar](data/screenshots/main-sidebar.png)
-
-| Collapsed Sidebar | Charts |
+| Favorites | Charts |
 | --- | --- |
-| ![Collapsed sidebar](data/screenshots/main-compact-sidebar.png) | ![Charts](data/screenshots/charts.png) |
+| ![Favorites](data/screenshots/main-compact-sidebar.png) | ![Charts](data/screenshots/charts.png) |
 | Hide the sidebar for a wider two-column track list and synced lyrics view. | Browse popular and regional charts in a clean card grid. |
 
 | Lyrics View | Official QQ Quick Login |
@@ -25,11 +23,11 @@ An unofficial third-party native Linux desktop player for QQ Music built with Ru
 - Add music folders using the folder button in the local library. The app watches subdirectories while running and batches file updates by directory. Folder changes trigger a tree scan. You can rescan manually if monitoring is unavailable.
 - Use the track menu or player controls to favorite local music or add it to a playlist without a QQ account. Open local favorites or playlists from the view menu. Create, rename and delete playlists or edit their tracks without changing audio files.
 - Import UTF-8 M3U or M3U8 playlists with absolute paths, paths relative to the playlist, or local file URIs. Import preserves the first occurrence of each supported file and skips network URLs and missing files. Favorites and playlists store paths, so moved tracks need to be added again. Files outside the library folders are not monitored.
-- A normal exit saves the queue, current track, position and volume. Playback starts paused and resumes on Play for seekable sources. Online queues saved while signed in require the same account. The app stores `playback.json` and `collections.json` under `$XDG_DATA_HOME/echoplayer/`, normally `~/.local/share/echoplayer/`.
+- A normal exit saves the queue, current track, position and volume. Playback starts paused and resumes on Play for seekable sources. Online queues saved while signed in require the same account. The app stores `playback.json` and `collections.json` under `$XDG_DATA_HOME/citrus/`, normally `~/.local/share/citrus/`.
 
 ## Getting Started
 
-Requires Rust 1.92+, development packages for GTK 4.14+, libadwaita 1.5+, and WebKitGTK 6.0 (`webkitgtk-6.0`), along with GTK's GStreamer media backend, corresponding audio codec plugins, and a system Secret Service (such as GNOME Keyring). `pkg-config` is required to build. Targets Linux.
+Requires Rust 1.92+, development packages for GTK 4.14+, libadwaita 1.5+, and WebKitGTK 6.0 (`webkitgtk-6.0`), along with GTK's GStreamer media backend, corresponding audio codec plugins, and a system keyring / Secret Service (such as GNOME Keyring; automatically uses the Secret Portal inside Flatpak). `pkg-config` is required to build. Targets Linux.
 
 ```sh
 cargo run --locked
@@ -68,7 +66,7 @@ cargo test --locked
 
 Audio stream tests spin up a temporary HTTP server on loopback and require permission to bind a local port. In an environment with a GTK display, you can also run `cargo test --locked virtual_grid_recycles_rows -- --ignored` to test grid recycling, insertion/removal, and scrolling with 2,000 simulated tracks.
 
-Track and card grids recycle widgets through GTK GridView. Row and card thumbnails are limited to 96 and 384 pixels on the long edge. The player loads larger artwork separately. The thumbnail LRU holds up to 200 textures with an estimated 48 MiB budget at four bytes per pixel. This excludes textures retained by widgets, player artwork and temporary decoding buffers. Disk caches under `$XDG_CACHE_HOME/echoplayer` (default `~/.cache/echoplayer`) retain up to 256 thumbnails and 24 MPRIS images for seven days.
+Track and card grids recycle widgets through GTK GridView. Row and card thumbnails are limited to 96 and 384 pixels on the long edge. The player loads larger artwork separately. The thumbnail LRU holds up to 200 textures with an estimated 48 MiB budget at four bytes per pixel. This excludes textures retained by widgets, player artwork and temporary decoding buffers. Disk caches under `$XDG_CACHE_HOME/citrus` (default `~/.cache/citrus`) retain up to 256 thumbnails and 24 MPRIS images for seven days.
 
 ### Performance benchmarks
 
@@ -89,16 +87,30 @@ Build an `.rpm` on Fedora / RHEL-based distributions (requires `rpm-build`, `des
 
 ```sh
 ./packaging/build-rpm.sh
-# Output in target/rpm/echoplayer-*.rpm
-sudo dnf install ./target/rpm/echoplayer-*.rpm
+# Output in target/rpm/citrus-*.rpm
+sudo dnf install ./target/rpm/citrus-*.rpm
 ```
 
 Build a `.deb` on Debian / Ubuntu-based distributions (requires `cargo-deb` and the development packages listed above):
 
 ```sh
 cargo deb --locked
-# Output in target/debian/echoplayer_*.deb
-sudo apt install ./target/debian/echoplayer_*.deb
+# Output in target/debian/citrus_*.deb
+sudo apt install ./target/debian/citrus_*.deb
+```
+
+Build a Flatpak package (requires `flatpak-builder`, `org.gnome.Platform//51`, `org.gnome.Sdk//51`, `org.freedesktop.Sdk.Extension.rust-stable`, and Python 3):
+
+```sh
+# 1. Generate offline dependencies into packaging/flatpak/cargo-sources.json
+python3 packaging/flatpak/generate-cargo-sources.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+
+# 2. Build locally and install to user installation
+flatpak-builder --force-clean --user --install-deps-from=flathub --install --repo=build-repo build-dir packaging/flatpak/io.github.qiyuezzz.Citrus.yml
+
+# 3. Validate manifest and exported repository
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packaging/flatpak/io.github.qiyuezzz.Citrus.yml
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo build-repo
 ```
 
 ### Automated GitHub Releases

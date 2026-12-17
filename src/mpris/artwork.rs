@@ -140,7 +140,7 @@ fn art_cache_dir() -> Option<PathBuf> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
-    Some(base.join("echoplayer").join("mpris"))
+    Some(base.join("citrus").join("mpris"))
 }
 
 fn art_cache_path(dir: &Path, url: &str) -> PathBuf {
@@ -190,7 +190,7 @@ fn prune_art_cache(dir: &Path, max_files: usize) {
 #[test]
 fn disk_cache_replaces_stale_data_and_bounds_file_count() {
     let dir = std::env::temp_dir().join(format!(
-        "echoplayer-art-{}-{}",
+        "citrus-art-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

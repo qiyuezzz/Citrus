@@ -17,12 +17,12 @@ use metadata::{build_changed_properties, metadata_to_variant};
 pub use metadata::{split_artists, track_object_path};
 
 pub const OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
-pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.io.github.echoplayer.Desktop";
+pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.io.github.qiyuezzz.Citrus";
 pub const ROOT_IFACE: &str = "org.mpris.MediaPlayer2";
 pub const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 pub const PROPERTIES_IFACE: &str = "org.freedesktop.DBus.Properties";
-pub const IDENTITY: &str = "EchoPlayer";
-pub const DESKTOP_ENTRY: &str = "io.github.echoplayer.Desktop";
+pub const IDENTITY: &str = "Citrus";
+pub const DESKTOP_ENTRY: &str = "io.github.qiyuezzz.Citrus";
 
 const MPRIS_XML: &str = r#"
 <node>

@@ -24,7 +24,7 @@ impl Ui {
         let initial_size = settings.initial_window_size();
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("EchoPlayer")
+            .title("Citrus")
             .default_width(initial_size.width)
             .default_height(initial_size.height)
             .width_request(MIN_WINDOW_WIDTH)
@@ -100,8 +100,10 @@ impl Ui {
 
         let primary_menu_model = gio::Menu::new();
         primary_menu_model.append(Some("偏好设置"), Some("win.preferences"));
-        primary_menu_model.append(Some("检查更新"), Some("win.check-updates"));
-        primary_menu_model.append(Some("关于 EchoPlayer"), Some("win.about"));
+        if !crate::is_flatpak() {
+            primary_menu_model.append(Some("检查更新"), Some("win.check-updates"));
+        }
+        primary_menu_model.append(Some("关于 Citrus"), Some("win.about"));
         primary_menu_model.append(Some("退出"), Some("app.quit"));
 
         let music_hall_action = gio::SimpleAction::new_stateful(
@@ -214,7 +216,7 @@ impl Ui {
         });
 
         let shell = adw::ToolbarView::new();
-        shell.add_css_class("echo-shell");
+        shell.add_css_class("citrus-shell");
         shell.set_bottom_bar_style(adw::ToolbarStyle::Flat);
 
         let player = Player::new(settings.top_bar_lyrics, settings.play_mode);
@@ -279,7 +281,7 @@ impl Ui {
             .child(&sidebar_content)
             .build();
         let sidebar_frame = adw::ToolbarView::new();
-        sidebar_frame.add_css_class("echo-sidebar-frame");
+        sidebar_frame.add_css_class("citrus-sidebar-frame");
         sidebar_frame.set_top_bar_style(adw::ToolbarStyle::Flat);
         sidebar_frame.add_top_bar(&sidebar_header);
         sidebar_frame.set_content(Some(&rail_scroll));
@@ -290,7 +292,7 @@ impl Ui {
         sidebar_overlay.set_measure_overlay(&sidebar_frame, true);
 
         let sidebar_page = adw::NavigationPage::builder()
-            .title("EchoPlayer")
+            .title("Citrus")
             .tag("sidebar")
             .child(&sidebar_overlay)
             .build();
@@ -368,7 +370,7 @@ impl Ui {
         content_stack.add_named(&status_page, Some("status"));
 
         let content_frame = adw::ToolbarView::new();
-        content_frame.add_css_class("echo-content-frame");
+        content_frame.add_css_class("citrus-content-frame");
         content_frame.set_top_bar_style(adw::ToolbarStyle::Flat);
         content_frame.set_hexpand(true);
         content_frame.add_top_bar(&content_header);

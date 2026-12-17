@@ -4,16 +4,15 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     let manifest = "data/resources.gresource.xml";
-    let scalable_icon = "data/icons/hicolor/scalable/apps/io.github.echoplayer.Desktop.svg";
-    let symbolic_icon =
-        "data/icons/hicolor/symbolic/apps/io.github.echoplayer.Desktop-symbolic.svg";
+    let scalable_icon = "data/icons/hicolor/scalable/apps/io.github.qiyuezzz.Citrus.svg";
+    let symbolic_icon = "data/icons/hicolor/symbolic/apps/io.github.qiyuezzz.Citrus-symbolic.svg";
 
     println!("cargo:rerun-if-changed={manifest}");
     println!("cargo:rerun-if-changed={scalable_icon}");
     println!("cargo:rerun-if-changed={symbolic_icon}");
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR not set"));
-    let target = out_dir.join("echoplayer.gresource");
+    let target = out_dir.join("citrus.gresource");
 
     let status = Command::new("glib-compile-resources")
         .arg("--sourcedir=data")

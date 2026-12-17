@@ -460,7 +460,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ui = Ui::new(&app, crate::api::Api::new().unwrap(), rt.handle().clone());
         let dir = std::env::temp_dir().join(format!(
-            "echo-navigation-{}",
+            "citrus-navigation-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

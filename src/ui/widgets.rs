@@ -442,8 +442,10 @@ mod tests {
 
         let (start_0, end_0) = spinner_arc(0.0);
         let (start_wrap, end_wrap) = spinner_arc(SPINNER_CYCLE_SECS);
-        assert!((start_wrap - start_0).rem_euclid(TAU).abs() < 1e-9
-            || (TAU - (start_wrap - start_0).rem_euclid(TAU)).abs() < 1e-9);
+        assert!(
+            (start_wrap - start_0).rem_euclid(TAU).abs() < 1e-9
+                || (TAU - (start_wrap - start_0).rem_euclid(TAU)).abs() < 1e-9
+        );
         assert!(((end_wrap - start_wrap) - (end_0 - start_0)).abs() < 1e-9);
 
         let mut prev = spinner_arc(0.0);

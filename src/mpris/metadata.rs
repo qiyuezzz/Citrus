@@ -110,7 +110,7 @@ pub fn track_object_path(mid: &str) -> String {
     } else {
         sanitized.as_str()
     };
-    format!("/io/github/echoplayer/track/{suffix}")
+    format!("/io/github/qiyuezzz/Citrus/track/{suffix}")
 }
 
 pub fn split_artists(artist: &str) -> Vec<String> {

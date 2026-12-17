@@ -192,7 +192,7 @@ pub(crate) struct TestDir(pub PathBuf);
 impl TestDir {
     pub fn new() -> Self {
         let root =
-            std::env::temp_dir().join(format!("echo-library-{:016x}", rand::random::<u64>()));
+            std::env::temp_dir().join(format!("citrus-library-{:016x}", rand::random::<u64>()));
         std::fs::create_dir(&root).unwrap();
         Self(root)
     }

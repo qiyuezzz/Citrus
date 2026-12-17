@@ -1,4 +1,4 @@
-# EchoPlayer
+# Citrus
 
 **简体中文** | [English](README.en.md)
 
@@ -8,11 +8,9 @@
 
 ## 界面预览
 
-![主界面与导航侧栏](data/screenshots/main-sidebar.png)
-
-| 收起侧栏 | 排行榜 |
+| 收藏列表 | 排行榜 |
 | --- | --- |
-| ![收起侧栏](data/screenshots/main-compact-sidebar.png) | ![排行榜](data/screenshots/charts.png) |
+| ![收藏列表](data/screenshots/main-compact-sidebar.png) | ![排行榜](data/screenshots/charts.png) |
 | 隐藏侧栏，专注浏览歌曲列表与同步歌词。 | 卡片网格浏览热门与地区榜单。 |
 
 | 歌词视图 | QQ 官方快捷登录 |
@@ -25,11 +23,11 @@
 - 通过「本地乐库」标题栏的文件夹按钮添加音乐目录。应用运行时会监听子目录，合并连续变化后增量扫描。目录结构变化会重新遍历目录树，监听不可用时可手动重新扫描。
 - 在本地歌曲的更多菜单或播放栏中收藏歌曲、加入歌单。通过视图菜单打开「本地收藏」或「本地歌单」，无需登录 QQ。歌单支持新建、改名、增删歌曲和删除歌单，操作保留原音频文件。
 - 在「本地歌单」导入 UTF-8 编码的 M3U 或 M3U8。支持绝对路径、相对于歌单的路径和本地文件 URI，按原顺序保留首次出现的有效音频，跳过网络地址和缺失文件。收藏和歌单按路径记录，移动文件后需重新添加。扫描目录之外的歌曲不受目录监听。
-- 正常退出时保存队列、当前歌曲、进度和音量。下次启动保持暂停，点击播放后在可定位的音源上续播。已登录时保存的在线队列仅对同一账号恢复。数据保存在 `$XDG_DATA_HOME/echoplayer/`，默认位于 `~/.local/share/echoplayer/`，分别为 `playback.json` 和 `collections.json`。
+- 正常退出时保存队列、当前歌曲、进度和音量。下次启动保持暂停，点击播放后在可定位的音源上续播。已登录时保存的在线队列仅对同一账号恢复。数据保存在 `$XDG_DATA_HOME/citrus/`，默认位于 `~/.local/share/citrus/`，分别为 `playback.json` 和 `collections.json`。
 
 ## 启动
 
-需要 Rust 1.92+、GTK 4.14+、libadwaita 1.5+、WebKitGTK 6.0（`webkitgtk-6.0`）的开发包，以及 GTK 的 GStreamer 媒体后端和对应音频解码插件与系统 Secret Service（如 GNOME Keyring）。构建需要 `pkg-config`。以 Linux 为目标开发。
+需要 Rust 1.92+、GTK 4.14+、libadwaita 1.5+、WebKitGTK 6.0（`webkitgtk-6.0`）的开发包，以及 GTK 的 GStreamer 媒体后端和对应音频解码插件与系统凭据服务（如 GNOME Keyring；在 Flatpak 沙箱下自动通过 Secret Portal 访问）。构建需要 `pkg-config`。以 Linux 为目标开发。
 
 ```sh
 cargo run --locked
@@ -68,7 +66,7 @@ cargo test --locked
 
 音频流测试会在本机回环地址启动临时 HTTP 服务，需要允许绑定本地端口。有 GTK 图形环境时，可运行 `cargo test --locked virtual_grid_recycles_rows -- --ignored`，用 2,000 首模拟歌曲检查网格复用、增删和滚动。
 
-歌曲和卡片均通过 GTK GridView 复用控件。歌曲行、卡片的缩略图长边分别限制为 96 和 384 像素，播放器单独读取大图。缩略图内存缓存按最近使用顺序淘汰，最多 200 张，按每像素 4 字节估算不超过 48 MiB。该预算不包含当前控件持有的纹理、播放器大图及解码临时内存。磁盘缓存位于 `$XDG_CACHE_HOME/echoplayer`（默认 `~/.cache/echoplayer`），`thumbnails` 和 `mpris` 分别保留最多 256 和 24 张图片，有效期 7 天。
+歌曲和卡片均通过 GTK GridView 复用控件。歌曲行、卡片的缩略图长边分别限制为 96 和 384 像素，播放器单独读取大图。缩略图内存缓存按最近使用顺序淘汰，最多 200 张，按每像素 4 字节估算不超过 48 MiB。该预算不包含当前控件持有的纹理、播放器大图及解码临时内存。磁盘缓存位于 `$XDG_CACHE_HOME/citrus`（默认 `~/.cache/citrus`），`thumbnails` 和 `mpris` 分别保留最多 256 和 24 张图片，有效期 7 天。
 
 ### 性能基准
 
@@ -89,16 +87,30 @@ cargo test --locked --release virtual_card_grid_recycles_and_appends -- --ignore
 
 ```sh
 ./packaging/build-rpm.sh
-# 产物位于 target/rpm/echoplayer-*.rpm
-sudo dnf install ./target/rpm/echoplayer-*.rpm
+# 产物位于 target/rpm/citrus-*.rpm
+sudo dnf install ./target/rpm/citrus-*.rpm
 ```
 
 在 Debian / Ubuntu 系发行版上构建 `.deb`（需要 `cargo-deb` 及上述开发包）：
 
 ```sh
 cargo deb --locked
-# 产物位于 target/debian/echoplayer_*.deb
-sudo apt install ./target/debian/echoplayer_*.deb
+# 产物位于 target/debian/citrus_*.deb
+sudo apt install ./target/debian/citrus_*.deb
+```
+
+构建 Flatpak 包（需要 `flatpak-builder`、`org.gnome.Platform//51`、`org.gnome.Sdk//51`、`org.freedesktop.Sdk.Extension.rust-stable//26.08` 及 Python 3）：
+
+```sh
+# 1. 生成离线依赖清单到 packaging/flatpak/cargo-sources.json
+python3 packaging/flatpak/generate-cargo-sources.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+
+# 2. 本地构建并安装到用户目录
+flatpak-builder --force-clean --user --install-deps-from=flathub --install --repo=build-repo build-dir packaging/flatpak/io.github.qiyuezzz.Citrus.yml
+
+# 3. 校验清单与构建仓库
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packaging/flatpak/io.github.qiyuezzz.Citrus.yml
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo build-repo
 ```
 
 ### GitHub 自动发布

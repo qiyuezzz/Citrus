@@ -1,0 +1,46 @@
+id: io.github.qiyuezzz.Citrus
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: citrus
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=network
+  - --filesystem=xdg-music:ro
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/citrus/cargo
+    CARGO_NET_OFFLINE: 'true'
+
+modules:
+  - name: citrus
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release --locked --features flatpak
+      - install -Dm755 target/release/citrus /app/bin/citrus
+      - install -Dm644 data/io.github.qiyuezzz.Citrus.desktop /app/share/applications/io.github.qiyuezzz.Citrus.desktop
+      - install -Dm644 data/io.github.qiyuezzz.Citrus.metainfo.xml /app/share/metainfo/io.github.qiyuezzz.Citrus.metainfo.xml
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.qiyuezzz.Citrus.svg /app/share/icons/hicolor/scalable/apps/io.github.qiyuezzz.Citrus.svg
+      - install -Dm644 data/icons/hicolor/symbolic/apps/io.github.qiyuezzz.Citrus-symbolic.svg /app/share/icons/hicolor/symbolic/apps/io.github.qiyuezzz.Citrus-symbolic.svg
+      - install -Dm644 LICENSE /app/share/licenses/io.github.qiyuezzz.Citrus/LICENSE
+    sources:
+      # 本地测试使用工作区目录；提交 Flathub PR 时需替换为锁定 tag 与 commit 的 type: git 源。
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+          - .idea
+          - .flatpak-builder
+          - build-dir
+          - build-repo
+      - cargo-sources.json

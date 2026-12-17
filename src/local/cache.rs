@@ -22,7 +22,7 @@ pub(super) fn path() -> Option<PathBuf> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
-    Some(base.join("echoplayer").join("local-library.json"))
+    Some(base.join("citrus").join("local-library.json"))
 }
 
 pub(super) fn read(path: &Path) -> HashMap<PathBuf, LocalTrack> {

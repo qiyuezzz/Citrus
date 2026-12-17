@@ -1,2 +1,5 @@
 /target
 /.idea
+/.flatpak-builder
+/build-dir
+/build-repo

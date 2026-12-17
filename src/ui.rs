@@ -301,10 +301,15 @@ impl Ui {
     }
 
     pub fn set_available_update(&self, release: Option<crate::update::ReleaseInfo>) {
+        if crate::is_flatpak() {
+            self.update_banner.set_revealed(false);
+            self.available_update.replace(None);
+            return;
+        }
         match &release {
             Some(info) => {
                 self.update_banner
-                    .set_title(&format!("发现新版本 EchoPlayer {}", info.tag));
+                    .set_title(&format!("发现新版本 Citrus {}", info.tag));
                 self.update_banner.set_revealed(true);
             }
             None => {

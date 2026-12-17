@@ -28,15 +28,17 @@ impl Ui {
         ));
         self.window.add_action(&preferences);
 
-        let check_updates = gio::SimpleAction::new("check-updates", None);
-        check_updates.connect_activate(glib::clone!(
-            #[weak(rename_to = ui)]
-            self,
-            move |_, _| {
-                crate::update::show(&ui);
-            }
-        ));
-        self.window.add_action(&check_updates);
+        if !crate::is_flatpak() {
+            let check_updates = gio::SimpleAction::new("check-updates", None);
+            check_updates.connect_activate(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                move |_, _| {
+                    crate::update::show(&ui);
+                }
+            ));
+            self.window.add_action(&check_updates);
+        }
 
         let about = gio::SimpleAction::new("about", None);
         about.connect_activate(glib::clone!(
@@ -44,11 +46,11 @@ impl Ui {
             self,
             move |_, _| {
                 let dialog = adw::AboutDialog::builder()
-                    .application_name("EchoPlayer")
+                    .application_name("Citrus")
                     .version(env!("CARGO_PKG_VERSION"))
                     .comments("使用 Rust、GTK4 与 libadwaita 编写的 QQ 音乐桌面播放器")
-                    .website("https://github.com/qiyuezzz/EchoPlayer")
-                    .issue_url("https://github.com/qiyuezzz/EchoPlayer/issues")
+                    .website("https://github.com/qiyuezzz/Citrus")
+                    .issue_url("https://github.com/qiyuezzz/Citrus/issues")
                     .application_icon(crate::APP_ID)
                     .license_type(gtk::License::Gpl30)
                     .build();

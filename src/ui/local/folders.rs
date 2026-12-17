@@ -252,7 +252,8 @@ impl Ui {
 }
 
 fn default_music_dir() -> Option<PathBuf> {
-    glib::user_special_dir(glib::UserDirectory::Music).filter(|p| p.is_dir())
+    glib::user_special_dir(glib::UserDirectory::Music)
+        .filter(|p| p.is_dir() && std::fs::read_dir(p).is_ok())
 }
 
 #[test]

@@ -275,7 +275,7 @@ impl Settings {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-        Some(base.join("echoplayer").join("settings.json"))
+        Some(base.join("citrus").join("settings.json"))
     }
 
     pub fn initial_window_size(&self) -> WindowSize {
@@ -504,47 +504,49 @@ pub fn show(ui: &Rc<Ui>) {
     local_group.add(&folders_row);
     page.add(&local_group);
 
-    let update_group = adw::PreferencesGroup::builder().title("更新").build();
-    update_group.add(&switch_row(
-        ui,
-        "view-refresh-symbolic",
-        "启动时自动检查更新",
-        None,
-        ui.auto_check_updates(),
-        |ui, enabled| ui.set_auto_check_updates(enabled),
-    ));
+    if !crate::is_flatpak() {
+        let update_group = adw::PreferencesGroup::builder().title("更新").build();
+        update_group.add(&switch_row(
+            ui,
+            "view-refresh-symbolic",
+            "启动时自动检查更新",
+            None,
+            ui.auto_check_updates(),
+            |ui, enabled| ui.set_auto_check_updates(enabled),
+        ));
 
-    let version_label = gtk::Label::new(Some(&format!("v{}", env!("CARGO_PKG_VERSION"))));
-    version_label.add_css_class("dim-label");
-    version_label.add_css_class("numeric");
-    let check_now_btn = gtk::Button::with_label("立即检查");
-    check_now_btn.set_valign(gtk::Align::Center);
-    let check_suffix = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    check_suffix.set_valign(gtk::Align::Center);
-    check_suffix.append(&version_label);
-    check_suffix.append(&check_now_btn);
+        let version_label = gtk::Label::new(Some(&format!("v{}", env!("CARGO_PKG_VERSION"))));
+        version_label.add_css_class("dim-label");
+        version_label.add_css_class("numeric");
+        let check_now_btn = gtk::Button::with_label("立即检查");
+        check_now_btn.set_valign(gtk::Align::Center);
+        let check_suffix = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        check_suffix.set_valign(gtk::Align::Center);
+        check_suffix.append(&version_label);
+        check_suffix.append(&check_now_btn);
 
-    let check_now_row = adw::ActionRow::builder()
-        .title("检查更新")
-        .activatable_widget(&check_now_btn)
-        .build();
-    check_now_row.add_prefix(&gtk::Image::from_icon_name(
-        "software-update-available-symbolic",
-    ));
-    check_now_row.add_suffix(&check_suffix);
+        let check_now_row = adw::ActionRow::builder()
+            .title("检查更新")
+            .activatable_widget(&check_now_btn)
+            .build();
+        check_now_row.add_prefix(&gtk::Image::from_icon_name(
+            "software-update-available-symbolic",
+        ));
+        check_now_row.add_suffix(&check_suffix);
 
-    let weak_ui_check = Rc::downgrade(ui);
-    let weak_dialog = dialog.downgrade();
-    check_now_btn.connect_clicked(move |_| {
-        if let Some(dialog) = weak_dialog.upgrade() {
-            dialog.close();
-        }
-        if let Some(ui) = weak_ui_check.upgrade() {
-            crate::update::show(&ui);
-        }
-    });
-    update_group.add(&check_now_row);
-    page.add(&update_group);
+        let weak_ui_check = Rc::downgrade(ui);
+        let weak_dialog = dialog.downgrade();
+        check_now_btn.connect_clicked(move |_| {
+            if let Some(dialog) = weak_dialog.upgrade() {
+                dialog.close();
+            }
+            if let Some(ui) = weak_ui_check.upgrade() {
+                crate::update::show(&ui);
+            }
+        });
+        update_group.add(&check_now_row);
+        page.add(&update_group);
+    }
 
     dialog.add(&page);
     dialog.present(Some(&ui.window));

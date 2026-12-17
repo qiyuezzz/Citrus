@@ -133,7 +133,7 @@ button.track-action-item {
   padding: 12px 20px 20px;
 }
 
-.echo-sidebar-frame {
+.citrus-sidebar-frame {
   border-right: 1px solid alpha(currentColor, 0.07);
 }
 
@@ -288,38 +288,38 @@ window.dialog-window.alert {
 }
 
 /* 启用封面背景时让内容层透明，使底层模糊纹理可见。 */
-toolbarview.echo-shell.cover-gradient {
+toolbarview.citrus-shell.cover-gradient {
   background-color: transparent;
 }
 
-.echo-shell.cover-gradient .sidebar-pane,
-.echo-shell.cover-gradient .sidebar-pane:backdrop,
-.echo-shell.cover-gradient .content-pane,
-.echo-shell.cover-gradient .content-pane:backdrop,
-.echo-shell.cover-gradient .echo-content-frame,
-.echo-shell.cover-gradient .now-playing-pane {
+.citrus-shell.cover-gradient .sidebar-pane,
+.citrus-shell.cover-gradient .sidebar-pane:backdrop,
+.citrus-shell.cover-gradient .content-pane,
+.citrus-shell.cover-gradient .content-pane:backdrop,
+.citrus-shell.cover-gradient .citrus-content-frame,
+.citrus-shell.cover-gradient .now-playing-pane {
   background-color: transparent;
 }
 
-.echo-shell.cover-gradient .echo-sidebar-frame {
+.citrus-shell.cover-gradient .citrus-sidebar-frame {
   background-color: alpha(currentColor, 0.03);
 }
 
-.echo-shell.cover-gradient .echo-sidebar-frame.drawer-mode {
+.citrus-shell.cover-gradient .citrus-sidebar-frame.drawer-mode {
   background-color: alpha(currentColor, 0.04);
 }
 
-.echo-shell.cover-gradient .mini-player-bar {
+.citrus-shell.cover-gradient .mini-player-bar {
   background-color: alpha(currentColor, 0.04);
   border-top: 1px solid alpha(currentColor, 0.09);
 }
 
-.echo-shell.cover-gradient .echo-content-frame button.card {
+.citrus-shell.cover-gradient .citrus-content-frame button.card {
   background-color: alpha(@card_bg_color, 0.42);
   border: 1px solid alpha(currentColor, 0.07);
 }
 
-.echo-shell.cover-gradient .echo-content-frame button.card:hover {
+.citrus-shell.cover-gradient .citrus-content-frame button.card:hover {
   background-color: alpha(@card_bg_color, 0.60);
 }
 
@@ -377,14 +377,14 @@ list.lyrics-list > row:hover .lyric-line {
   margin-top: 2px;
 }
 
-.echo-shell.cover-gradient list.lyrics-list,
-.echo-shell.cover-gradient list.lyrics-list > row,
+.citrus-shell.cover-gradient list.lyrics-list,
+.citrus-shell.cover-gradient list.lyrics-list > row,
 .lyrics-sheet.cover-gradient list.lyrics-list,
 .lyrics-sheet.cover-gradient list.lyrics-list > row {
   background-color: transparent;
 }
 
-.echo-shell.cover-gradient list.lyrics-list > row:hover,
+.citrus-shell.cover-gradient list.lyrics-list > row:hover,
 .lyrics-sheet.cover-gradient list.lyrics-list > row:hover {
   background-color: alpha(currentColor, 0.08);
 }

@@ -10,6 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SERVICE: &str = crate::APP_ID;
 const ACCOUNT: &str = "qqmusic-session";
+const SECRET_LABEL: &str = "Citrus QQ Music Session";
+
+fn secret_attributes() -> [(&'static str, &'static str); 2] {
+    [("service", SERVICE), ("account", ACCOUNT)]
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum QrChannel {
@@ -187,32 +192,35 @@ fn account_from_profile(
     }
 }
 
-// 系统凭据库调用是同步的，读写都放在阻塞线程池中。
+// 使用 oo7 读写系统凭据库（在 Flatpak 下自动通过 Secret Portal，在原生桌面走 Secret Service）。
 async fn load_saved_credential() -> Option<Credential> {
-    tokio::task::spawn_blocking(|| {
-        let entry = keyring::Entry::new(SERVICE, ACCOUNT).ok()?;
-        let secret = entry.get_password().ok()?;
-        serde_json::from_str::<Credential>(&secret).ok()
-    })
-    .await
-    .ok()
-    .flatten()
+    let keyring = oo7::Keyring::new().await.ok()?;
+    let items = keyring.search_items(&secret_attributes()).await.ok()?;
+    for item in items {
+        let Ok(secret) = item.secret().await else {
+            continue;
+        };
+        if let Ok(cred) = serde_json::from_slice::<Credential>(secret.as_bytes()) {
+            return Some(cred);
+        }
+    }
+    None
 }
 
 async fn save_credential(credential: Option<Credential>) {
-    let _ = tokio::task::spawn_blocking(move || {
-        let Ok(entry) = keyring::Entry::new(SERVICE, ACCOUNT) else {
-            return;
-        };
-        if let Some(credential) = credential {
-            if let Ok(secret) = serde_json::to_string(&credential) {
-                let _ = entry.set_password(&secret);
-            }
-        } else {
-            let _ = entry.delete_credential();
+    let Ok(keyring) = oo7::Keyring::new().await else {
+        return;
+    };
+    let attrs = secret_attributes();
+    if let Some(credential) = credential {
+        if let Ok(secret) = serde_json::to_vec(&credential) {
+            let _ = keyring
+                .create_item(SECRET_LABEL, &attrs, secret, true)
+                .await;
         }
-    })
-    .await;
+    } else {
+        let _ = keyring.delete(&attrs).await;
+    }
 }
 
 fn now_ms() -> u64 {

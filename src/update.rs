@@ -23,7 +23,7 @@ use release::{
 use crate::ui::{LoadingSpinner, Ui, column, label};
 
 pub fn schedule_startup_check(ui: &Rc<Ui>) {
-    if !ui.auto_check_updates() {
+    if crate::is_flatpak() || !ui.auto_check_updates() {
         return;
     }
     let weak = Rc::downgrade(ui);
@@ -48,10 +48,16 @@ pub fn schedule_startup_check(ui: &Rc<Ui>) {
 }
 
 pub fn show(ui: &Rc<Ui>) {
+    if crate::is_flatpak() {
+        return;
+    }
     present_dialog(ui, None);
 }
 
 pub fn show_cached_or_check(ui: &Rc<Ui>) {
+    if crate::is_flatpak() {
+        return;
+    }
     let cached = ui.available_update();
     present_dialog(ui, cached);
 }

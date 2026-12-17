@@ -85,7 +85,7 @@ fn metadata_serializes_with_expected_dbus_types() {
             .get::<glib::variant::ObjectPath>()
             .unwrap()
             .as_str(),
-        "/io/github/echoplayer/track/001abc_DEF"
+        "/io/github/qiyuezzz/Citrus/track/001abc_DEF"
     );
 
     let title = dict
@@ -192,10 +192,13 @@ fn art_url_normalization_and_local_cache_work() {
         Some("https://y.gtimg.cn/music/photo.jpg")
     );
     assert_eq!(normalize_art_url("javascript:alert(1)"), None);
-    assert_eq!(track_object_path(""), "/io/github/echoplayer/track/unknown");
+    assert_eq!(
+        track_object_path(""),
+        "/io/github/qiyuezzz/Citrus/track/unknown"
+    );
 
     let dir = std::env::temp_dir().join(format!(
-        "echoplayer-mpris-test-{}",
+        "citrus-mpris-test-{}",
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -234,7 +237,7 @@ fn dbus_wire_roundtrip_exposes_mpris_and_emits_signals() {
     let set_vol = Rc::new(Cell::new(0.0f64));
 
     let bus_name = format!(
-        "org.mpris.MediaPlayer2.io.github.echoplayer.Test{}",
+        "org.mpris.MediaPlayer2.io.github.qiyuezzz.Test{}",
         std::process::id()
     );
     let service = MprisService::register_on_connection(
@@ -416,7 +419,7 @@ fn dbus_wire_roundtrip_exposes_mpris_and_emits_signals() {
             )
             .await
             .expect("Seek call");
-        let obj_path = glib::variant::ObjectPath::try_from("/io/github/echoplayer/track/mid1")
+        let obj_path = glib::variant::ObjectPath::try_from("/io/github/qiyuezzz/Citrus/track/mid1")
             .expect("valid object path");
         conn_client
             .call_future(
@@ -493,7 +496,10 @@ fn dbus_wire_roundtrip_exposes_mpris_and_emits_signals() {
             assert_eq!(sk_off.get(), 5_000_000);
             assert_eq!(
                 *sp_val.borrow(),
-                ("/io/github/echoplayer/track/mid1".to_string(), 90_000_000)
+                (
+                    "/io/github/qiyuezzz/Citrus/track/mid1".to_string(),
+                    90_000_000
+                )
             );
             assert!((sv_val.get() - 0.42).abs() < 1e-6);
             assert!(pc_cnt.get() >= 2);

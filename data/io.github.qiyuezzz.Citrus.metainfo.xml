@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.qiyuezzz.Citrus</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Citrus</name>
+  <summary>Unofficial QQ Music desktop player</summary>
+  <summary xml:lang="zh_CN">第三方 QQ 音乐桌面播放器</summary>
+  <developer id="io.github.qiyuezzz">
+    <name>zzc</name>
+  </developer>
+  <description>
+    <p>
+      Citrus is an unofficial third-party native Linux desktop player for QQ Music built with Rust, GTK4, libadwaita, and WebKitGTK. It is not affiliated with Tencent or QQ Music.
+    </p>
+    <p xml:lang="zh_CN">
+      Citrus 是基于 Rust、GTK4、libadwaita 与 WebKitGTK 编写的第三方 Linux 原生 QQ 音乐桌面播放器。本项目为非官方客户端，与腾讯或 QQ 音乐无任何关联。
+    </p>
+    <ul>
+      <li>Browse recommendations, charts, categories, new releases, radio stations, and search online tracks or playlists</li>
+      <li xml:lang="zh_CN">浏览推荐歌单、排行榜、分类、新歌速递、电台，并搜索在线歌曲与歌单</li>
+      <li>Sign in via official QQ OAuth or QQ/WeChat QR scan with credentials stored securely via the system keyring</li>
+      <li xml:lang="zh_CN">支持 QQ 官方快捷授权与手机 QQ / 微信扫码登录，凭据安全保存于系统凭据库</li>
+      <li>Manage local music folders with automatic incremental scanning, offline favorites, playlists, and M3U/M3U8 import</li>
+      <li xml:lang="zh_CN">支持本地乐库目录管理与增量自动扫描、离线收藏、歌单管理及 M3U/M3U8 导入</li>
+      <li>Synced scrolling lyrics, MPRIS2 desktop media controls, and dynamic blurred album-art backgrounds</li>
+      <li xml:lang="zh_CN">提供同步滚动歌词、MPRIS2 桌面媒体控制以及专辑封面模糊渐变背景</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.qiyuezzz.Citrus.desktop</launchable>
+  <url type="homepage">https://github.com/qiyuezzz/Citrus</url>
+  <url type="bugtracker">https://github.com/qiyuezzz/Citrus/issues</url>
+  <url type="vcs-browser">https://github.com/qiyuezzz/Citrus</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#b8e8c8</color>
+    <color type="primary" scheme_preference="dark">#0d5c42</color>
+  </branding>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <recommends>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </recommends>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Main window with compact layout and synced lyrics</caption>
+      <caption xml:lang="zh_CN">主窗口紧凑布局与同步歌词面板</caption>
+      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.4.0/data/screenshots/main-compact-sidebar.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Full-window synced lyrics view with blurred album-art background</caption>
+      <caption xml:lang="zh_CN">沉浸式专辑封面模糊背景与居中滚动歌词</caption>
+      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.4.0/data/screenshots/lyrics.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Charts grid view</caption>
+      <caption xml:lang="zh_CN">排行榜卡片网格视图</caption>
+      <image>https://raw.githubusercontent.com/qiyuezzz/Citrus/v0.4.0/data/screenshots/charts.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.4.0" date="2026-12-16">
+      <description>
+        <p>Added local music library scanning, offline favorites and playlists, M3U/M3U8 import, playback session restore, and artist browsing.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-12-14">
+      <description>
+        <p>Added full playlist management, virtualized GridView rendering, smooth cover and lyric animations, and thumbnail disk caching.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-12-13">
+      <description>
+        <p>Added background playback mode, window size persistence, and an improved now-playing panel.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-12">
+      <description>
+        <p>Initial release with QQ Music browsing, QQ/WeChat login, synced lyrics, MPRIS2 controls, and dynamic cover backgrounds.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1" />
+</component>

@@ -21,9 +21,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::sha256::Sha256;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const RELEASES_PAGE_URL: &str = "https://github.com/qiyuezzz/EchoPlayer/releases/latest";
-const LATEST_RELEASE_API_URL: &str =
-    "https://api.github.com/repos/qiyuezzz/EchoPlayer/releases/latest";
+pub const RELEASES_PAGE_URL: &str = "https://github.com/qiyuezzz/Citrus/releases/latest";
+const LATEST_RELEASE_API_URL: &str = "https://api.github.com/repos/qiyuezzz/Citrus/releases/latest";
 const MAX_PACKAGE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 const ALLOWED_GITHUB_HOSTS: [&str; 5] = [
@@ -255,7 +254,7 @@ fn http_client() -> Result<&'static reqwest::Client, String> {
 
 fn build_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(format!("EchoPlayer/{CURRENT_VERSION}"))
+        .user_agent(format!("Citrus/{CURRENT_VERSION}"))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 {
                 attempt.stop()
@@ -318,7 +317,7 @@ fn updates_cache_dir() -> Result<PathBuf, String> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
         .ok_or_else(|| "无法定位本地缓存目录。".to_owned())?;
-    Ok(base.join("echoplayer").join("updates"))
+    Ok(base.join("citrus").join("updates"))
 }
 
 struct PartFileGuard {
@@ -537,16 +536,16 @@ mod tests {
             PackageFormat::Unknown
         );
 
-        let path = Path::new("/tmp/echo'player/EchoPlayer.rpm");
+        let path = Path::new("/tmp/citrus'dir/Citrus.rpm");
         assert_eq!(
             PackageFormat::Rpm.install_command(path).as_deref(),
-            Some("sudo dnf install '/tmp/echo'\\''player/EchoPlayer.rpm'")
+            Some("sudo dnf install '/tmp/citrus'\\''dir/Citrus.rpm'")
         );
         assert_eq!(
             PackageFormat::Deb
-                .install_command(Path::new("/tmp/echoplayer.deb"))
+                .install_command(Path::new("/tmp/citrus.deb"))
                 .as_deref(),
-            Some("sudo apt install '/tmp/echoplayer.deb'")
+            Some("sudo apt install '/tmp/citrus.deb'")
         );
         assert_eq!(PackageFormat::Unknown.install_command(path), None);
     }
@@ -554,16 +553,16 @@ mod tests {
     #[test]
     fn validates_github_urls_and_asset_filenames() {
         assert!(allowed_github_url(
-            "https://api.github.com/repos/qiyuezzz/EchoPlayer/releases/latest"
+            "https://api.github.com/repos/qiyuezzz/Citrus/releases/latest"
         ));
         assert!(allowed_github_url(
             "https://objects.githubusercontent.com/github-production-release-asset/123"
         ));
-        assert!(!allowed_github_url("http://github.com/qiyuezzz/EchoPlayer"));
-        assert!(!allowed_github_url("https://evil.example/EchoPlayer.rpm"));
+        assert!(!allowed_github_url("http://github.com/qiyuezzz/Citrus"));
+        assert!(!allowed_github_url("https://evil.example/Citrus.rpm"));
         assert!(!allowed_github_url("https://user:pass@github.com/a"));
 
-        assert!(safe_asset_filename("echoplayer-0.2.0-1.x86_64.rpm"));
+        assert!(safe_asset_filename("citrus-0.2.0-1.x86_64.rpm"));
         assert!(safe_asset_filename("SHA256SUMS.txt"));
         assert!(!safe_asset_filename(""));
         assert!(!safe_asset_filename("../evil.rpm"));
@@ -574,35 +573,35 @@ mod tests {
     fn parses_release_json_and_selects_matching_asset() {
         let payload = json!({
             "tag_name": "v0.2.0",
-            "name": "EchoPlayer v0.2.0",
+            "name": "Citrus v0.2.0",
             "body": "## 更新日志\n- 新增更新检查",
-            "html_url": "https://github.com/qiyuezzz/EchoPlayer/releases/tag/v0.2.0",
+            "html_url": "https://github.com/qiyuezzz/Citrus/releases/tag/v0.2.0",
             "published_at": "2026-12-13T08:00:00Z",
             "draft": false,
             "assets": [
                 {
-                    "name": "echoplayer_0.2.0-1_amd64.deb",
-                    "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/echoplayer_0.2.0-1_amd64.deb",
+                    "name": "citrus_0.2.0-1_amd64.deb",
+                    "browser_download_url": "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/citrus_0.2.0-1_amd64.deb",
                     "size": 5242880
                 },
                 {
-                    "name": "echoplayer_0.2.0-1_arm64.deb",
-                    "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/echoplayer_0.2.0-1_arm64.deb",
+                    "name": "citrus_0.2.0-1_arm64.deb",
+                    "browser_download_url": "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/citrus_0.2.0-1_arm64.deb",
                     "size": 5100000
                 },
                 {
-                    "name": "echoplayer-0.2.0-1.fc44.x86_64.rpm",
-                    "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/echoplayer-0.2.0-1.fc44.x86_64.rpm",
+                    "name": "citrus-0.2.0-1.fc44.x86_64.rpm",
+                    "browser_download_url": "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/citrus-0.2.0-1.fc44.x86_64.rpm",
                     "size": 5500000
                 },
                 {
-                    "name": "echoplayer-0.2.0-1.fc44.aarch64.rpm",
-                    "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/echoplayer-0.2.0-1.fc44.aarch64.rpm",
+                    "name": "citrus-0.2.0-1.fc44.aarch64.rpm",
+                    "browser_download_url": "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/citrus-0.2.0-1.fc44.aarch64.rpm",
                     "size": 5350000
                 },
                 {
                     "name": "SHA256SUMS.txt",
-                    "browser_download_url": "https://github.com/qiyuezzz/EchoPlayer/releases/download/v0.2.0/SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/SHA256SUMS.txt",
                     "size": 256
                 }
             ]
@@ -613,7 +612,7 @@ mod tests {
         assert_eq!(rpm_release.published_date.as_deref(), Some("2026-12-13"));
         assert_eq!(
             rpm_release.package_asset.as_ref().map(|a| a.name.as_str()),
-            Some("echoplayer-0.2.0-1.fc44.x86_64.rpm")
+            Some("citrus-0.2.0-1.fc44.x86_64.rpm")
         );
         assert_eq!(
             rpm_release
@@ -626,7 +625,7 @@ mod tests {
         let deb_release = parse_latest_release(&payload, PackageFormat::Deb, "x86_64").unwrap();
         assert_eq!(
             deb_release.package_asset.as_ref().map(|a| a.name.as_str()),
-            Some("echoplayer_0.2.0-1_amd64.deb")
+            Some("citrus_0.2.0-1_amd64.deb")
         );
 
         let arm_rpm_release =
@@ -636,7 +635,7 @@ mod tests {
                 .package_asset
                 .as_ref()
                 .map(|a| a.name.as_str()),
-            Some("echoplayer-0.2.0-1.fc44.aarch64.rpm")
+            Some("citrus-0.2.0-1.fc44.aarch64.rpm")
         );
 
         let arm_deb_release =
@@ -646,17 +645,17 @@ mod tests {
                 .package_asset
                 .as_ref()
                 .map(|a| a.name.as_str()),
-            Some("echoplayer_0.2.0-1_arm64.deb")
+            Some("citrus_0.2.0-1_arm64.deb")
         );
     }
 
     #[test]
     fn parses_sha256sums_and_formats_sizes() {
         let sums = "\
-            0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  echoplayer_0.2.0-1_amd64.deb\n\
-            ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789 *./echoplayer-0.2.0-1.fc44.x86_64.rpm\n";
+            0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  citrus_0.2.0-1_amd64.deb\n\
+            ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789 *./citrus-0.2.0-1.fc44.x86_64.rpm\n";
         assert_eq!(
-            parse_sha256sums(sums, "echoplayer-0.2.0-1.fc44.x86_64.rpm").as_deref(),
+            parse_sha256sums(sums, "citrus-0.2.0-1.fc44.x86_64.rpm").as_deref(),
             Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
         );
         assert_eq!(parse_sha256sums(sums, "missing.rpm"), None);
@@ -668,7 +667,7 @@ mod tests {
 
     #[test]
     fn formats_release_notes_markdown_into_escaped_pango_markup() {
-        let md = "\n## 新增功能\n- 支持 **记住窗口大小** 与 `Ctrl+,` 快捷键\n  * 详情见 [发布说明](https://github.com/qiyuezzz/EchoPlayer/releases)\n\n\n修复 <tag> & \"quote\" 与 **未闭合 `代码\n";
+        let md = "\n## 新增功能\n- 支持 **记住窗口大小** 与 `Ctrl+,` 快捷键\n  * 详情见 [发布说明](https://github.com/qiyuezzz/Citrus/releases)\n\n\n修复 <tag> & \"quote\" 与 **未闭合 `代码\n";
         let expected = concat!(
             "<b>新增功能</b>\n",
             "• 支持 <b>记住窗口大小</b> 与 <tt>Ctrl+,</tt> 快捷键\n",
