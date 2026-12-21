@@ -9,12 +9,12 @@ const BLUR_RADIUS: isize = 5;
 const BLUR_PASSES: usize = 3;
 
 #[derive(Clone)]
-pub(super) struct BlurredCover {
+pub(crate) struct BlurredCover {
     pixels: Vec<[f32; 3]>,
 }
 
 impl BlurredCover {
-    pub fn from_texture(texture: &gdk::Texture) -> Option<Self> {
+    pub(crate) fn from_texture(texture: &gdk::Texture) -> Option<Self> {
         let width = usize::try_from(texture.width()).ok()?;
         let height = usize::try_from(texture.height()).ok()?;
         if width == 0 || height == 0 {

@@ -389,15 +389,73 @@ impl Settings {
         }
         Self::default()
     }
+}
 
-    pub fn save(&self) {
-        let Some(path) = Self::path() else {
-            return;
-        };
-        if let Err(e) = crate::storage::save_pretty(&path, &self.to_json_value()) {
-            eprintln!("无法保存偏好设置：{e}");
+// 后台串行落盘，合并短时间内的多次修改。窗口销毁时先关闭发送端，
+// 让最后一份设置立即写完，再退出进程。
+pub(crate) struct SettingsWriter {
+    sender: Option<std::sync::mpsc::Sender<Settings>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SettingsWriter {
+    pub fn new() -> Self {
+        Self::start(Settings::path())
+    }
+
+    fn start(path: Option<PathBuf>) -> Self {
+        let (sender, receiver) = std::sync::mpsc::channel::<Settings>();
+        let worker = std::thread::spawn(move || {
+            while let Ok(mut latest) = receiver.recv() {
+                while let Ok(next) = receiver.recv_timeout(std::time::Duration::from_millis(80)) {
+                    latest = next;
+                }
+                if let Some(path) = &path
+                    && let Err(e) = crate::storage::save_pretty(path, &latest.to_json_value())
+                {
+                    eprintln!("无法保存偏好设置：{e}");
+                }
+            }
+        });
+        Self {
+            sender: Some(sender),
+            worker: Some(worker),
         }
     }
+
+    pub fn save(&self, settings: Settings) {
+        if let Some(sender) = &self.sender
+            && sender.send(settings).is_err()
+        {
+            eprintln!("偏好设置写入线程已停止");
+        }
+    }
+}
+
+impl Drop for SettingsWriter {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            eprintln!("偏好设置写入线程异常退出");
+        }
+    }
+}
+
+#[test]
+fn settings_writer_flushes_latest_snapshot_on_shutdown() {
+    let dir = crate::local::tests::TestDir::new();
+    let path = dir.0.join("settings.json");
+    let writer = SettingsWriter::start(Some(path.clone()));
+    writer.save(Settings::default());
+    let latest = Settings {
+        cover_gradient: false,
+        ..Settings::default()
+    };
+    writer.save(latest.clone());
+    drop(writer);
+    assert_eq!(Settings::load_from(&path), latest);
 }
 
 fn switch_row(

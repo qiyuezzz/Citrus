@@ -192,7 +192,9 @@ impl Player {
                     }
                     let max_seek = (duration - 0.5).max(0.0);
                     let target = seconds.clamp(0.0, max_seek);
-                    let formatted = time(target as u64);
+                    let target_secs = target as u64;
+                    let formatted = time(target_secs);
+                    ui.player.last_elapsed_secs.set(Some(target_secs));
                     ui.player.elapsed.set_text(&formatted);
                     ui.player.sheet_elapsed.set_text(&formatted);
                     // 拖动过程中只记录最新位置，松手时提交。键盘等非拖动操作由定时器合并。

@@ -20,7 +20,7 @@ use media::media_url;
 use playlists::PlaylistCache;
 pub use playlists::{PlaylistRelation, validate_playlist_name};
 pub use session::{AccountProfile, QrChannel, QrPoll};
-use transport::new_qq_client;
+use transport::{new_qq_client_with_transport, new_qq_transport};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -110,6 +110,7 @@ fn login_protocol_detail(reason: &str) -> &'static str {
 #[derive(Clone)]
 pub struct Api {
     pub client: Arc<Client>,
+    transport: Arc<dyn qqmusic_api::ApiTransport>,
     http: reqwest::Client,
     stream_http: reqwest::Client,
     songs: Arc<Mutex<HashMap<String, Song>>>,
@@ -121,7 +122,8 @@ pub struct Api {
 
 impl Api {
     pub fn new() -> Result<Self> {
-        let client = new_qq_client(None).map_err(Error::from_qm)?;
+        let transport = new_qq_transport().map_err(Error::from_qm)?;
+        let client = new_qq_client_with_transport(None, transport.clone());
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
@@ -145,6 +147,7 @@ impl Api {
             .map_err(|_| Error::new("无法初始化音频流网络客户端"))?;
         Ok(Self {
             client: Arc::new(client),
+            transport,
             http,
             stream_http,
             songs: Arc::new(Mutex::new(HashMap::new())),
@@ -169,7 +172,10 @@ impl Api {
 
     pub fn client_for(&self, credential: Option<&Credential>) -> Result<Client> {
         match credential {
-            Some(cred) => new_qq_client(Some(cred.clone())).map_err(Error::from_qm),
+            Some(cred) => Ok(new_qq_client_with_transport(
+                Some(cred.clone()),
+                self.transport.clone(),
+            )),
             None => Ok((*self.client).clone()),
         }
     }
@@ -198,5 +204,26 @@ impl Api {
         }
         self.remember(std::slice::from_ref(&detail.track));
         Ok(detail.track)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_for_reuses_shared_transport() {
+        let api = Api::new().unwrap();
+        let cred = Credential {
+            musicid: 123,
+            musickey: "token".into(),
+            ..Default::default()
+        };
+        let before = std::sync::Arc::strong_count(&api.transport);
+        let c1 = api.client_for(Some(&cred)).unwrap();
+        let c2 = api.client_for(Some(&cred)).unwrap();
+        assert_eq!(std::sync::Arc::strong_count(&api.transport), before + 2);
+        drop((c1, c2));
+        assert_eq!(std::sync::Arc::strong_count(&api.transport), before);
     }
 }

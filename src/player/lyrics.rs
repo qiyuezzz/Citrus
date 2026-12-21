@@ -127,7 +127,7 @@ impl Player {
         }
     }
 
-    pub(super) fn sync_lyric_position(&self, position_ms: Option<u64>) {
+    pub(super) fn sync_lyric_position(&self, position_ms: Option<u64>) -> bool {
         let next_active = position_ms.and_then(|ms| {
             self.lyrics
                 .borrow()
@@ -137,6 +137,9 @@ impl Player {
         if next_active != self.active_lyric.get() {
             self.active_lyric.set(next_active);
             self.update_lyric_highlight(false);
+            true
+        } else {
+            false
         }
     }
 

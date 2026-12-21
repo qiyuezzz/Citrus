@@ -124,12 +124,20 @@ impl Player {
             media.duration().max(0) as f64 / 1_000_000.0
         };
         let position = self.position_us() as f64 / 1_000_000.0;
-        let total_text = time(duration as u64);
-        self.total.set_text(&total_text);
-        self.sheet_total.set_text(&total_text);
+        let duration_secs = duration as u64;
+        let total_changed =
+            self.last_total_secs.replace(Some(duration_secs)) != Some(duration_secs);
+        if total_changed {
+            let total_text = time(duration_secs);
+            self.total.set_text(&total_text);
+            self.sheet_total.set_text(&total_text);
+        }
         let seekable = self.loaded.get() && duration > 0.0 && media.is_seekable();
-        for scale in [&self.seek, &self.mini_seek, &self.sheet_seek] {
-            scale.set_sensitive(seekable);
+        let seekable_changed = self.last_seekable.replace(Some(seekable)) != Some(seekable);
+        if seekable_changed {
+            for scale in [&self.seek, &self.mini_seek, &self.sheet_seek] {
+                scale.set_sensitive(seekable);
+            }
         }
         let upper = duration.max(1.0);
         if (self.seek_adjustment.upper() - upper).abs() > f64::EPSILON {
@@ -141,19 +149,27 @@ impl Player {
         }
         if let Some(target) = self.seek_target.get() {
             if media.is_seeking() {
-                let target_text = time(target as u64);
-                self.elapsed.set_text(&target_text);
-                self.sheet_elapsed.set_text(&target_text);
+                let target_secs = target as u64;
+                if self.last_elapsed_secs.replace(Some(target_secs)) != Some(target_secs) {
+                    let target_text = time(target_secs);
+                    self.elapsed.set_text(&target_text);
+                    self.sheet_elapsed.set_text(&target_text);
+                }
                 self.seek_adjustment.set_value(target.clamp(0.0, upper));
                 return;
             }
             self.seek_target.set(None);
         }
-        let pos_text = time(position as u64);
-        self.elapsed.set_text(&pos_text);
-        self.sheet_elapsed.set_text(&pos_text);
+        let pos_secs = position as u64;
+        if self.last_elapsed_secs.replace(Some(pos_secs)) != Some(pos_secs) {
+            let pos_text = time(pos_secs);
+            self.elapsed.set_text(&pos_text);
+            self.sheet_elapsed.set_text(&pos_text);
+        }
         self.seek_adjustment.set_value(position.clamp(0.0, upper));
-        self.sync_lyric_position(self.current_lyric_position_ms());
-        self.sync_mpris();
+        let lyric_changed = self.sync_lyric_position(self.current_lyric_position_ms());
+        if total_changed || seekable_changed || (lyric_changed && self.top_bar_lyrics.get()) {
+            self.sync_mpris();
+        }
     }
 }

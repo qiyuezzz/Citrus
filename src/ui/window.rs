@@ -486,6 +486,7 @@ impl Ui {
             window,
             api,
             runtime,
+            settings_writer: crate::settings::SettingsWriter::new(),
             player,
             theme,
             play_in_background: Cell::new(settings.play_in_background),

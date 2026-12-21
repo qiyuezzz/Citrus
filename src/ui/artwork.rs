@@ -6,18 +6,25 @@ use adw::prelude::*;
 use gtk::{
     gdk,
     gdk_pixbuf::{Colorspace, InterpType, Pixbuf, PixbufLoader, prelude::PixbufLoaderExt},
-    glib,
+    gio, glib,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
 use tokio::sync::Semaphore;
 
 impl Ui {
-    pub(super) fn artwork(&self, url: String, picture: &gtk::Picture, size: Size) {
-        self.load_artwork(url, &[picture], size, None);
+    pub(super) fn artwork_guarded(
+        &self,
+        url: String,
+        picture: &gtk::Picture,
+        size: Size,
+        guard: Rc<Cell<u64>>,
+        expected: u64,
+    ) {
+        self.load_artwork(url, &[picture], size, None, Some((guard, expected)));
     }
 
     pub fn player_artwork(
@@ -33,6 +40,7 @@ impl Ui {
             &[main_picture, mini_picture, sheet_picture],
             Size::Player,
             Some((self, request)),
+            None,
         );
     }
 
@@ -42,13 +50,14 @@ impl Ui {
         pictures: &[&gtk::Picture],
         size: Size,
         player_req: Option<(&Rc<Self>, u64)>,
+        guard: Option<(Rc<Cell<u64>>, u64)>,
     ) {
         for pic in pictures {
             pic.set_paintable(None::<&gdk::Texture>);
         }
         if url.is_empty() {
             if player_req.is_some() {
-                self.theme.set_texture(None);
+                self.theme.set_blurred_cover(None);
                 self.player.set_mpris_art_url(None);
             }
             return;
@@ -57,14 +66,20 @@ impl Ui {
         let target = Target {
             pictures: pictures.iter().map(|p| p.downgrade()).collect(),
             player: player_req.map(|(ui, id)| (Rc::downgrade(ui), id)),
+            guard,
         };
         let key = (url, size);
-        // 桌面组件的文件可能已被磁盘缓存淘汰，重新读取以保证本地 URI 有效。
-        let hit = if size == Size::Player {
-            None
-        } else {
-            cache.ready.borrow_mut().get(&key).cloned()
-        };
+        let hit = cache.ready.borrow_mut().get(&key).cloned().filter(|cover| {
+            if size != Size::Player {
+                return true;
+            }
+            match cover.art_uri.as_deref() {
+                Some(uri) if uri.starts_with("file://") => {
+                    gio::File::for_uri(uri).path().is_some_and(|p| p.is_file())
+                }
+                _ => true,
+            }
+        });
         if let Some(cover) = hit {
             target.display(Some(&cover));
             return;
@@ -94,13 +109,11 @@ impl Ui {
             let url = key.0.clone();
             let cover = runtime.spawn(fetch(api, url, size)).await.ok().flatten();
             let targets = cache.pending.borrow_mut().remove(&key).unwrap_or_default();
-            if size != Size::Player
-                && let Some(value) = cover.as_ref()
-            {
+            if let Some(value) = cover.as_ref() {
                 cache
                     .ready
                     .borrow_mut()
-                    .insert(key, value.clone(), texture_bytes(&value.0));
+                    .insert(key, value.clone(), texture_bytes(&value.texture));
             }
             for target in targets {
                 target.display(cover.as_ref());
@@ -120,12 +133,18 @@ impl Size {
         match self {
             Self::Row => Some(96),
             Self::Card => Some(384),
-            Self::Player => None,
+            Self::Player => Some(1024),
         }
     }
 }
 type Key = (String, Size);
-type Cover = (gdk::Texture, Option<String>);
+
+#[derive(Clone)]
+struct Cover {
+    texture: gdk::Texture,
+    art_uri: Option<String>,
+    blurred: Option<crate::theme::BlurredCover>,
+}
 
 pub(super) struct ArtworkCache {
     ready: RefCell<Lru<Cover>>,
@@ -173,6 +192,11 @@ impl<T> Lru<T> {
         if bytes > MAX_BYTES {
             return;
         }
+        if let Some(pos) = self.entries.iter().position(|(k, _, _)| k == &key)
+            && let Some((_, _, old_cost)) = self.entries.remove(pos)
+        {
+            self.bytes -= old_cost;
+        }
         while self.entries.len() >= MAX_ITEMS || self.bytes + bytes > MAX_BYTES {
             let (_, _, cost) = self.entries.pop_front().unwrap();
             self.bytes -= cost;
@@ -185,10 +209,16 @@ impl<T> Lru<T> {
 struct Target {
     pictures: Vec<glib::WeakRef<gtk::Picture>>,
     player: Option<(Weak<Ui>, u64)>,
+    guard: Option<(Rc<Cell<u64>>, u64)>,
 }
 
 impl Target {
     fn alive(&self) -> bool {
+        if let Some((cell, expected)) = &self.guard
+            && cell.get() != *expected
+        {
+            return false;
+        }
         if let Some((ui, id)) = &self.player {
             return ui.upgrade().is_some_and(|ui| ui.player.is_request(*id));
         }
@@ -196,16 +226,22 @@ impl Target {
     }
 
     fn display(self, cover: Option<&Cover>) {
-        let texture = cover.map(|c| &c.0);
+        if let Some((cell, expected)) = &self.guard
+            && cell.get() != *expected
+        {
+            return;
+        }
+        let texture = cover.map(|c| &c.texture);
         if let Some((ui, id)) = self.player {
             let Some(ui) = ui.upgrade().filter(|ui| ui.player.is_request(id)) else {
                 return;
             };
-            ui.theme.set_texture(texture);
-            match cover {
-                Some((_, Some(uri))) => ui.player.set_mpris_art_url(Some(uri.clone())),
-                None => ui.player.set_mpris_art_url(None),
-                Some((_, None)) => {}
+            ui.theme
+                .set_blurred_cover(cover.and_then(|c| c.blurred.clone()));
+            match cover.and_then(|c| c.art_uri.as_ref()) {
+                Some(uri) => ui.player.set_mpris_art_url(Some(uri.clone())),
+                None if cover.is_none() => ui.player.set_mpris_art_url(None),
+                None => {}
             }
         }
         for pic in self.pictures {
@@ -288,13 +324,21 @@ async fn fetch(api: crate::api::Api, url: String, size: Size) -> Option<Cover> {
     let cache_key = key.clone();
     let cached = tokio::task::spawn_blocking(move || {
         let bytes = mpris::cached_bytes(&cache_key, player)?;
-        let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()?;
-        let uri = if player {
-            mpris::cached_art_uri(&cache_key)
+        let data = glib::Bytes::from_owned(bytes);
+        let texture = decode(&data, size)?;
+        let (art_uri, blurred) = if player {
+            (
+                mpris::cached_art_uri(&cache_key),
+                crate::theme::BlurredCover::from_texture(&texture),
+            )
         } else {
-            None
+            (None, None)
         };
-        Some((texture, uri))
+        Some(Cover {
+            texture,
+            art_uri,
+            blurred,
+        })
     })
     .await
     .ok()
@@ -319,16 +363,26 @@ async fn fetch(api: crate::api::Api, url: String, size: Size) -> Option<Cover> {
         };
         let data = glib::Bytes::from_owned(bytes);
         let texture = decode(&data, size)?;
-        let uri = if player && file {
-            Some(url)
+        let (art_uri, blurred) = if player && file {
+            (
+                Some(url),
+                crate::theme::BlurredCover::from_texture(&texture),
+            )
         } else if player {
-            mpris::cache_art_bytes(&key, &data)
+            (
+                mpris::cache_art_bytes(&key, &data),
+                crate::theme::BlurredCover::from_texture(&texture),
+            )
         } else {
             let thumb = texture.save_to_png_bytes();
             mpris::cache_thumbnail(&key, &thumb);
-            None
+            (None, None)
         };
-        Some((texture, uri))
+        Some(Cover {
+            texture,
+            art_uri,
+            blurred,
+        })
     })
     .await
     .ok()
@@ -353,6 +407,11 @@ fn recently_read_cover_survives_eviction() {
     assert_eq!(cache.get(&key(0)), Some(&0));
     cache.insert(key(202), 202, MAX_BYTES + 1);
     assert!(cache.get(&key(202)).is_none());
+
+    cache.insert(key(0), 999, 1);
+    assert_eq!(cache.entries.len(), 2);
+    assert_eq!(cache.bytes, MAX_BYTES);
+    assert_eq!(cache.get(&key(0)), Some(&999));
 }
 
 #[cfg(test)]
@@ -380,6 +439,21 @@ mod tests {
             let t = decode(&image(20, 40, format), Size::Card).unwrap();
             assert_eq!((t.width(), t.height()), (20, 40));
         }
+        let large = image(2400, 1200, "png");
+        let capped = decode(&large, Size::Player).unwrap();
+        assert_eq!((capped.width(), capped.height()), (1024, 512));
+    }
+
+    #[test]
+    fn guard_invalidates_stale_artwork_target() {
+        let guard = Rc::new(Cell::new(1_u64));
+        let target = Target {
+            pictures: Vec::new(),
+            player: None,
+            guard: Some((Rc::clone(&guard), 1)),
+        };
+        guard.set(2);
+        assert!(!target.alive());
     }
 
     #[test]

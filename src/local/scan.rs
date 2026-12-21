@@ -4,6 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
     time::UNIX_EPOCH,
 };
 
@@ -45,6 +46,7 @@ pub(super) fn scan_with_dirs(
         visited_dirs: HashSet::new(),
         seen_files: HashSet::new(),
         tracks: Vec::new(),
+        pending: Vec::new(),
     };
     for folder in folders {
         walker.walk(Path::new(folder), true);
@@ -52,19 +54,20 @@ pub(super) fn scan_with_dirs(
             walker.visited_dirs.insert(PathBuf::from(folder));
         }
     }
-    (walker.tracks, walker.visited_dirs)
+    walker.finish()
 }
 
-// 普通文件变化只重读受影响的目录。目录结构变化或符号链接需要重新核对全树。
+// 普通文件变化只重读受影响的目录。目录结构变化或受影响目录含跨目录符号链接时重新核对全树。
 pub(super) fn refresh_dirs(
     previous: &super::Index,
     changed: &HashSet<PathBuf>,
 ) -> Option<Vec<LocalTrack>> {
     if !changed.is_subset(&previous.directories)
-        || previous
-            .tracks
-            .iter()
-            .any(|t| t.path.parent() != Some(&t.dir_path))
+        || previous.tracks.iter().any(|t| {
+            t.path.parent() != Some(&t.dir_path)
+                && (changed.contains(&t.dir_path)
+                    || t.path.parent().is_some_and(|p| changed.contains(p)))
+        })
     {
         return None;
     }
@@ -82,11 +85,22 @@ pub(super) fn refresh_dirs(
         visited_dirs: HashSet::new(),
         seen_files: tracks.iter().map(|t| t.path.clone()).collect(),
         tracks,
+        pending: Vec::new(),
     };
     for dir in changed {
         walker.walk(dir, false);
     }
-    Some(walker.tracks)
+    Some(walker.finish().0)
+}
+
+struct PendingParse {
+    path: PathBuf,
+    dir_path: PathBuf,
+    size: u64,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    folder_cover: Option<PathBuf>,
+    folder_stamp: (u64, u32, u64),
 }
 
 struct Walker<'a> {
@@ -94,9 +108,72 @@ struct Walker<'a> {
     visited_dirs: HashSet<PathBuf>,
     seen_files: HashSet<PathBuf>,
     tracks: Vec<LocalTrack>,
+    pending: Vec<PendingParse>,
 }
 
 impl Walker<'_> {
+    fn finish(mut self) -> (Vec<LocalTrack>, HashSet<PathBuf>) {
+        if self.pending.len() <= 1 {
+            for item in self.pending {
+                let mut track = read_track_metadata(
+                    &item.path,
+                    &item.dir_path,
+                    item.size,
+                    item.mtime_secs,
+                    item.mtime_nanos,
+                    item.folder_cover,
+                );
+                track.folder_stamp = item.folder_stamp;
+                self.tracks.push(track);
+            }
+            return (self.tracks, self.visited_dirs);
+        }
+        let pending = &self.pending;
+        let next = AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .clamp(1, 8)
+            .min(pending.len());
+        let parsed_batches = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for _ in 0..workers {
+                let next_ref = &next;
+                handles.push(scope.spawn(move || {
+                    let mut out = Vec::new();
+                    loop {
+                        let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = pending.get(idx) else {
+                            break;
+                        };
+                        let mut track = read_track_metadata(
+                            &item.path,
+                            &item.dir_path,
+                            item.size,
+                            item.mtime_secs,
+                            item.mtime_nanos,
+                            item.folder_cover.clone(),
+                        );
+                        track.folder_stamp = item.folder_stamp;
+                        out.push(track);
+                    }
+                    out
+                }));
+            }
+            handles
+                .into_iter()
+                // 将异常交给外层 spawn_blocking，避免用残缺的扫描结果覆盖缓存。
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|err| std::panic::resume_unwind(err))
+                })
+                .collect::<Vec<_>>()
+        });
+        for batch in parsed_batches {
+            self.tracks.extend(batch);
+        }
+        (self.tracks, self.visited_dirs)
+    }
+
     fn walk(&mut self, dir: &Path, recursive: bool) {
         let Ok(canonical_dir) = fs::canonicalize(dir) else {
             return;
@@ -110,23 +187,27 @@ impl Walker<'_> {
         };
 
         let mut subdirs = Vec::new();
-        let mut audio_files = Vec::new();
+        let mut audio_files: Vec<(PathBuf, fs::Metadata, bool)> = Vec::new();
         let mut dir_cover: Option<PathBuf> = None;
         let mut cover_priority = usize::MAX;
 
         for entry in entries.flatten() {
-            let path = entry.path();
             let name = entry.file_name();
-            if name.to_str().is_some_and(|s| s.starts_with('.')) {
+            if name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            let is_dir = if file_type.is_symlink() {
-                fs::metadata(&path).is_ok_and(|m| m.is_dir())
+            let path = canonical_dir.join(&name);
+            let is_symlink = file_type.is_symlink();
+            let (is_dir, is_file, symlink_meta) = if is_symlink {
+                let Ok(meta) = fs::metadata(&path) else {
+                    continue;
+                };
+                (meta.is_dir(), meta.is_file(), Some(meta))
             } else {
-                file_type.is_dir()
+                (file_type.is_dir(), file_type.is_file(), None)
             };
             if is_dir {
                 if recursive {
@@ -134,22 +215,26 @@ impl Walker<'_> {
                 }
                 continue;
             }
-            let is_file = if file_type.is_symlink() {
-                fs::metadata(&path).is_ok_and(|m| m.is_file())
-            } else {
-                file_type.is_file()
-            };
             if !is_file {
                 continue;
             }
             if let Some(priority) = cover_match_priority(&path)
-                && priority < cover_priority
+                && (priority < cover_priority
+                    || (priority == cover_priority
+                        && dir_cover.as_ref().is_none_or(|prev| path < *prev)))
             {
                 cover_priority = priority;
                 dir_cover = Some(path.clone());
             }
             if is_supported_audio(&path) {
-                audio_files.push(path);
+                let meta = match symlink_meta {
+                    Some(meta) => meta,
+                    None => match entry.metadata() {
+                        Ok(meta) => meta,
+                        Err(_) => continue,
+                    },
+                };
+                audio_files.push((path, meta, is_symlink));
             }
         }
 
@@ -162,21 +247,40 @@ impl Walker<'_> {
                 (s, n, m.len())
             })
             .unwrap_or_default();
-        for path in audio_files {
-            let Ok(canonical_file) = fs::canonicalize(&path) else {
-                continue;
+        for (path, meta, is_symlink) in audio_files {
+            let canonical_file = if is_symlink {
+                match fs::canonicalize(&path) {
+                    Ok(c) => c,
+                    Err(_) => continue,
+                }
+            } else {
+                path
             };
             if !self.seen_files.insert(canonical_file.clone()) {
                 continue;
             }
-            if let Some(mut track) = read_or_reuse_track(
-                &canonical_file,
-                &canonical_dir,
-                dir_cover.clone(),
-                self.cached,
-            ) {
-                track.folder_stamp = stamp;
-                self.tracks.push(track);
+            let size = meta.len();
+            let (mtime_secs, mtime_nanos) = modified_stamp(&meta);
+            if let Some(hit) = self.cached.get(&canonical_file)
+                && hit.size == size
+                && hit.mtime_secs == mtime_secs
+                && hit.mtime_nanos == mtime_nanos
+            {
+                let mut reused = hit.clone();
+                reused.dir_path = canonical_dir.clone();
+                reused.folder_cover = dir_cover.clone();
+                reused.folder_stamp = stamp;
+                self.tracks.push(reused);
+            } else {
+                self.pending.push(PendingParse {
+                    path: canonical_file,
+                    dir_path: canonical_dir.clone(),
+                    size,
+                    mtime_secs,
+                    mtime_nanos,
+                    folder_cover: dir_cover.clone(),
+                    folder_stamp: stamp,
+                });
             }
         }
 
@@ -435,5 +539,43 @@ mod tests {
         assert_eq!(reused[0].title, "Cached Title");
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parallel_scan_and_incremental_refresh_tolerate_unrelated_symlinks() {
+        let base = crate::local::tests::TestDir::new();
+        let dir_a = base.0.join("A");
+        let dir_b = base.0.join("B");
+        let external = base.0.join("external");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        fs::create_dir_all(&external).unwrap();
+
+        for i in 0..4 {
+            fs::write(dir_a.join(format!("Artist - Track {i}.mp3")), b"x").unwrap();
+        }
+        let target = external.join("linked.mp3");
+        fs::write(&target, b"x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, dir_b.join("linked.mp3")).unwrap();
+        #[cfg(not(unix))]
+        fs::write(dir_b.join("linked.mp3"), b"x").unwrap();
+
+        let (tracks, dirs) = scan_with_dirs(
+            &[
+                dir_a.to_string_lossy().into_owned(),
+                dir_b.to_string_lossy().into_owned(),
+            ],
+            &HashMap::new(),
+        );
+        assert_eq!(tracks.len(), 5);
+        let mut index = super::super::Index::new(tracks);
+        index.directories = std::sync::Arc::new(dirs);
+
+        let canon_a = fs::canonicalize(&dir_a).unwrap();
+        fs::write(canon_a.join("Artist - Track 4.mp3"), b"x").unwrap();
+        let refreshed = refresh_dirs(&index, &HashSet::from([canon_a]));
+        assert!(refreshed.is_some());
+        assert_eq!(refreshed.unwrap().len(), 6);
     }
 }

@@ -32,6 +32,9 @@ impl Player {
         self.pending_seek.set(None);
         self.seek_target.set(None);
         self.cancel_seek_timer();
+        self.last_elapsed_secs.set(None);
+        self.last_total_secs.set(None);
+        self.last_seekable.set(None);
         if let Some(stream) = self.audio_stream.borrow_mut().take() {
             stream.abort();
         }
@@ -105,6 +108,19 @@ impl Player {
                             ui.player.order.borrow_mut().next_on_ended(len, current)
                         };
                         if let Some(index) = next_index {
+                            if index == ui.player.index.get() && ui.player.loaded.get() {
+                                let media = ui.player.current_media();
+                                if media.is_seekable()
+                                    && media.error().is_none()
+                                    && media.duration() > 0
+                                {
+                                    ui.player.seek_to_seconds(0.0);
+                                    media.play();
+                                    ui.player.buttons();
+                                    ui.player.sync_time();
+                                    return;
+                                }
+                            }
                             ui.play(index);
                         } else {
                             ui.maybe_prefetch_queue(true);
@@ -174,9 +190,11 @@ impl Player {
         let target = raw_target.clamp(0.0, (duration - 0.5).max(0.0));
         let target_us = (target * 1_000_000.0).round() as i64;
         let was_playing = media.is_playing();
+        let target_secs = target as u64;
         self.seek_target.set(Some(target));
-        self.elapsed.set_text(&time(target as u64));
-        self.sheet_elapsed.set_text(&time(target as u64));
+        self.last_elapsed_secs.set(Some(target_secs));
+        self.elapsed.set_text(&time(target_secs));
+        self.sheet_elapsed.set_text(&time(target_secs));
         self.seek_adjustment.set_value(target);
         media.seek(target_us);
         if was_playing && !media.is_playing() {

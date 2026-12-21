@@ -253,7 +253,7 @@ impl MprisService {
                 if prop == "Position" {
                     return (player_get_cb.position_us)().to_variant();
                 }
-                let snapshot = player_get_state.borrow().clone();
+                let snapshot = player_get_state.borrow();
                 match prop {
                     "PlaybackStatus" => snapshot.playback_status.to_variant(),
                     "LoopStatus" => snapshot.loop_status.to_variant(),

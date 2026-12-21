@@ -61,7 +61,7 @@ pub fn popover_action_button(icon: &str, text: &str, destructive: bool) -> gtk::
     button
 }
 
-pub fn artwork_box(icon: &str, size: i32) -> (gtk::Overlay, gtk::Picture) {
+fn artwork_box_parts(icon: &str, size: i32) -> (gtk::Overlay, gtk::Image, gtk::Picture) {
     let cover = gtk::Overlay::new();
     cover.set_height_request(size);
     cover.set_overflow(gtk::Overflow::Hidden);
@@ -74,11 +74,16 @@ pub fn artwork_box(icon: &str, size: i32) -> (gtk::Overlay, gtk::Picture) {
         .content_fit(gtk::ContentFit::Cover)
         .build();
     cover.add_overlay(&picture);
+    (cover, image, picture)
+}
+
+pub fn artwork_box(icon: &str, size: i32) -> (gtk::Overlay, gtk::Picture) {
+    let (cover, _, picture) = artwork_box_parts(icon, size);
     (cover, picture)
 }
 
-pub fn card_artwork_box(icon: &str, adapt_ratio: bool) -> (SquareFrame, gtk::Picture) {
-    let (cover, picture) = artwork_box(icon, 148);
+pub fn card_artwork_box(icon: &str, adapt_ratio: bool) -> (SquareFrame, gtk::Image, gtk::Picture) {
+    let (cover, image, picture) = artwork_box_parts(icon, 148);
     cover.set_height_request(-1);
     let frame = SquareFrame::new(&cover);
     frame.set_hexpand(true);
@@ -101,7 +106,7 @@ pub fn card_artwork_box(icon: &str, adapt_ratio: bool) -> (SquareFrame, gtk::Pic
             }
         });
     }
-    (frame, picture)
+    (frame, image, picture)
 }
 
 fn ratio_measure(

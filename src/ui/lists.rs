@@ -4,7 +4,7 @@ use super::{QueueFeed, TrackListView, Ui, artwork_box, column, label};
 use crate::catalog::{Card, Page, Track};
 use adw::prelude::*;
 use gtk::{gio, glib};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 impl Ui {
@@ -72,6 +72,9 @@ impl Ui {
             button.add_css_class("card");
             button.add_css_class("media-card");
             let content = column(8);
+            let (cover_frame, placeholder_icon, picture) =
+                super::widgets::card_artwork_box("image-x-generic-symbolic", adapt);
+            content.append(&cover_frame);
             let title = label("", "heading");
             let subtitle = label("", "caption");
             subtitle.add_css_class("dim-label");
@@ -99,23 +102,31 @@ impl Ui {
                 }
             ));
             let weak = weak.clone();
+            let generation = Rc::new(Cell::new(0_u64));
             item.connect_item_notify(move |item| {
-                // 每次绑定替换封面，使上一张图片的异步请求失去目标。
-                if let Some(old) = title.prev_sibling() {
-                    content.remove(&old);
-                }
+                let next_gen = generation.get().wrapping_add(1);
+                generation.set(next_gen);
                 let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
+                    picture.set_paintable(None::<&gtk::gdk::Texture>);
                     return;
                 };
                 let Some(ui) = weak.upgrade() else { return };
                 let card = obj.borrow::<Card>();
-                let (cover, picture) = super::widgets::card_artwork_box(card.icon, adapt);
-                content.prepend(&cover);
+                placeholder_icon.set_icon_name(Some(card.icon));
+                if adapt {
+                    cover_frame.set_ratio(16.0 / 9.0);
+                }
                 title.set_text(&card.title);
                 subtitle.set_text(&card.subtitle);
                 subtitle.set_visible(!card.subtitle.is_empty());
                 button.set_tooltip_text(Some(&card.title));
-                ui.artwork(card.cover.clone(), &picture, super::artwork::Size::Card);
+                ui.artwork_guarded(
+                    card.cover.clone(),
+                    &picture,
+                    super::artwork::Size::Card,
+                    Rc::clone(&generation),
+                    next_gen,
+                );
             });
         });
         let grid = gtk::GridView::new(
@@ -216,76 +227,84 @@ impl Ui {
             } = page
         {
             let tid = id.parse::<i64>().unwrap_or(0);
-            let menu_box = column(2);
-            menu_box.add_css_class("track-action-menu");
-
-            let popover = gtk::Popover::builder().child(&menu_box).build();
-
-            let add_btn = super::popover_action_button("list-add-symbolic", "添加到歌单", false);
-
-            add_btn.connect_clicked(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
-                #[weak]
-                popover,
-                #[weak]
-                item,
-                move |_| {
-                    let Some(track) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
-                        return;
-                    };
-                    let track = track.borrow::<Track>().clone();
-                    popover.popdown();
-                    ui.show_add_to_playlist_dialog(track);
-                }
-            ));
-
-            let remove_btn =
-                super::popover_action_button("user-trash-symbolic", "从歌单移除", true);
-
             let target_dir_id = *dir_id;
-            remove_btn.connect_clicked(glib::clone!(
-                #[weak(rename_to = ui)]
-                self,
-                #[weak]
-                popover,
-                #[weak]
-                item,
-                move |_| {
-                    let Some(track) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
-                        return;
-                    };
-                    let track = track.borrow::<Track>().clone();
-                    popover.popdown();
-                    ui.remove_track_from_playlist(target_dir_id, tid, track);
-                }
-            ));
-
-            menu_box.append(&add_btn);
-            menu_box.append(&remove_btn);
-
             let action = gtk::MenuButton::builder()
                 .icon_name("view-more-symbolic")
                 .tooltip_text("歌曲操作")
-                .popover(&popover)
                 .valign(gtk::Align::Center)
                 .build();
             action.add_css_class("flat");
             action.add_css_class("circular");
             action.add_css_class("track-row-action");
             action.update_property(&[gtk::accessible::Property::Label("歌曲操作")]);
+            action.set_create_popup_func(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                #[weak]
+                item,
+                move |menu_btn| {
+                    let menu_box = column(2);
+                    menu_box.add_css_class("track-action-menu");
+                    let popover = gtk::Popover::builder().child(&menu_box).build();
+
+                    let add_btn =
+                        super::popover_action_button("list-add-symbolic", "添加到歌单", false);
+                    add_btn.connect_clicked(glib::clone!(
+                        #[weak]
+                        ui,
+                        #[weak]
+                        popover,
+                        #[weak]
+                        item,
+                        move |_| {
+                            let Some(track) = item.item().and_downcast::<glib::BoxedAnyObject>()
+                            else {
+                                return;
+                            };
+                            let track = track.borrow::<Track>().clone();
+                            popover.popdown();
+                            ui.show_add_to_playlist_dialog(track);
+                        }
+                    ));
+
+                    let remove_btn =
+                        super::popover_action_button("user-trash-symbolic", "从歌单移除", true);
+                    remove_btn.connect_clicked(glib::clone!(
+                        #[weak]
+                        ui,
+                        #[weak]
+                        popover,
+                        #[weak]
+                        item,
+                        move |_| {
+                            let Some(track) = item.item().and_downcast::<glib::BoxedAnyObject>()
+                            else {
+                                return;
+                            };
+                            let track = track.borrow::<Track>().clone();
+                            popover.popdown();
+                            ui.remove_track_from_playlist(target_dir_id, tid, track);
+                        }
+                    ));
+
+                    menu_box.append(&add_btn);
+                    menu_box.append(&remove_btn);
+                    menu_btn.set_popover(Some(&popover));
+                }
+            ));
             line.append(&action);
         }
         item.set_child(Some(&line));
-        // 单元格复用时换掉图片，让旧下载的弱引用失效。
-        let current = RefCell::new(picture);
+        let generation = Rc::new(Cell::new(0_u64));
         let weak = Rc::downgrade(self);
         item.connect_item_notify(move |item| {
+            let next_gen = generation.get().wrapping_add(1);
+            generation.set(next_gen);
             let Some(ui) = weak.upgrade() else { return };
             let Some(obj) = item.item().and_downcast::<glib::BoxedAnyObject>() else {
                 duration.set_text("");
                 duration.set_visible(false);
-                current.borrow().set_paintable(None::<&gtk::gdk::Texture>);
+                picture.set_paintable(None::<&gtk::gdk::Texture>);
                 return;
             };
             let track = obj.borrow::<Track>();
@@ -299,15 +318,13 @@ impl Ui {
                 duration.set_text("");
                 duration.set_visible(false);
             }
-            let picture = gtk::Picture::builder()
-                .can_shrink(true)
-                .content_fit(gtk::ContentFit::Cover)
-                .build();
-            cover.remove_overlay(&current.replace(picture.clone()));
-            cover.remove_overlay(&play_overlay);
-            cover.add_overlay(&picture);
-            cover.add_overlay(&play_overlay);
-            ui.artwork(track.thumbnail.clone(), &picture, super::artwork::Size::Row);
+            ui.artwork_guarded(
+                track.thumbnail.clone(),
+                &picture,
+                super::artwork::Size::Row,
+                Rc::clone(&generation),
+                next_gen,
+            );
         });
     }
 

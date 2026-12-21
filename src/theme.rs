@@ -2,14 +2,14 @@
 
 mod blur;
 
-use blur::BlurredCover;
+pub(crate) use blur::BlurredCover;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
 use adw::prelude::*;
-use gtk::gdk;
+use gtk::{gdk, glib};
 
 pub struct CoverTheme {
     pub backdrop: gtk::Overlay,
@@ -24,6 +24,8 @@ pub struct CoverTheme {
     shell: adw::ToolbarView,
     sheet: adw::ToolbarView,
     dialog_css: gtk::CssProvider,
+    last_dialog_css: RefCell<String>,
+    dark_notify_id: Cell<Option<glib::SignalHandlerId>>,
     enabled: Cell<bool>,
     drawer_mode: Cell<bool>,
     cover: RefCell<Option<BlurredCover>>,
@@ -94,6 +96,8 @@ impl CoverTheme {
             shell,
             sheet,
             dialog_css,
+            last_dialog_css: RefCell::new(String::new()),
+            dark_notify_id: Cell::new(None),
             enabled: Cell::new(enabled),
             drawer_mode: Cell::new(false),
             cover: RefCell::new(None),
@@ -102,7 +106,7 @@ impl CoverTheme {
 
         let style_manager = adw::StyleManager::default();
         let weak = Rc::downgrade(&theme);
-        style_manager.connect_dark_notify(move |manager| {
+        let dark_notify_id = style_manager.connect_dark_notify(move |manager| {
             if let Some(theme) = weak.upgrade()
                 && theme.enabled.get()
                 && let Some(cover) = theme.cover.borrow().as_ref()
@@ -118,6 +122,7 @@ impl CoverTheme {
                 theme.finish_front_layers();
             }
         });
+        theme.dark_notify_id.set(Some(dark_notify_id));
         theme
     }
 
@@ -142,25 +147,30 @@ impl CoverTheme {
         }
     }
 
-    pub fn set_texture(self: &Rc<Self>, texture: Option<&gdk::Texture>) {
-        let next = texture.and_then(BlurredCover::from_texture);
-        self.cover.replace(next.clone());
+    pub fn set_blurred_cover(self: &Rc<Self>, cover: Option<BlurredCover>) {
+        self.cover.replace(cover.clone());
         if !self.enabled.get() {
             return;
         }
-        if let Some(cover) = next {
+        if let Some(cover) = cover {
             self.crossfade_to(&cover);
         } else {
             self.clear_visuals();
         }
     }
 
+    pub fn set_texture(self: &Rc<Self>, texture: Option<&gdk::Texture>) {
+        let next = texture.and_then(BlurredCover::from_texture);
+        self.set_blurred_cover(next);
+    }
+
     fn apply_dialog_css(&self, cover: Option<&BlurredCover>, dark: bool) {
-        if let Some(cover) = cover {
-            self.dialog_css.load_from_data(&cover.dialog_css(dark));
-        } else {
-            self.dialog_css.load_from_data("");
+        let css = cover.map(|c| c.dialog_css(dark)).unwrap_or_default();
+        if *self.last_dialog_css.borrow() == css {
+            return;
         }
+        self.dialog_css.load_from_data(&css);
+        self.last_dialog_css.replace(css);
     }
 
     fn cancel_crossfade(&self) {
@@ -260,6 +270,17 @@ impl CoverTheme {
         });
         self.crossfade.replace(Some(animation.clone()));
         animation.play();
+    }
+}
+
+impl Drop for CoverTheme {
+    fn drop(&mut self) {
+        if let Some(id) = self.dark_notify_id.take() {
+            adw::StyleManager::default().disconnect(id);
+        }
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_remove_provider_for_display(&display, &self.dialog_css);
+        }
     }
 }
 

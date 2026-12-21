@@ -58,7 +58,7 @@ fn group_albums(tracks: &[LocalTrack]) -> Vec<Card> {
         });
         entry.count += 1;
         let artist = track.artist.trim();
-        if !artist.is_empty() {
+        if !artist.is_empty() && !entry.artists.contains(artist) {
             entry.artists.insert(artist.to_owned());
         }
         if entry.cover.is_empty() {
@@ -128,21 +128,24 @@ fn group_artists(tracks: &[LocalTrack]) -> Vec<Card> {
         } else {
             artists
         };
-        let cover = track.cover_key();
+        let mut cover: Option<String> = None;
         for key in keys {
             let entry = groups.entry(key).or_insert_with(|| ArtistAcc {
                 count: 0,
                 cover: String::new(),
             });
             entry.count += 1;
-            if entry.cover.is_empty() && !cover.is_empty() {
-                entry.cover = cover.clone();
+            if entry.cover.is_empty() {
+                let c = cover.get_or_insert_with(|| track.cover_key());
+                if !c.is_empty() {
+                    entry.cover = c.clone();
+                }
             }
         }
     }
 
     let mut items: Vec<(String, ArtistAcc)> = groups.into_iter().collect();
-    items.sort_by_key(|(a, _)| (a.is_empty(), a.to_lowercase()));
+    items.sort_by_cached_key(|(a, _)| (a.is_empty(), a.to_lowercase()));
 
     items
         .into_iter()
@@ -192,18 +195,26 @@ fn group_folders(tracks: &[LocalTrack]) -> Vec<Card> {
         }
     }
 
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
     let mut items: Vec<(String, FolderAcc)> = groups.into_iter().collect();
-    items.sort_by(|(a, acc_a), (b, acc_b)| {
-        let name_a = folder_display_name(&acc_a.dir_path).to_lowercase();
-        let name_b = folder_display_name(&acc_b.dir_path).to_lowercase();
-        (name_a, a).cmp(&(name_b, b))
+    items.sort_by_cached_key(|(key, acc)| {
+        (
+            folder_display_name_with(&acc.dir_path, home.as_deref()).to_lowercase(),
+            key.clone(),
+        )
     });
 
     items
         .into_iter()
         .map(|(key, acc)| {
-            let title = folder_display_name(&acc.dir_path);
-            let subtitle = format!("{} 首 · {}", acc.count, shorten_home_path(&acc.dir_path));
+            let title = folder_display_name_with(&acc.dir_path, home.as_deref());
+            let subtitle = format!(
+                "{} 首 · {}",
+                acc.count,
+                shorten_home_path_with(&acc.dir_path, home.as_deref())
+            );
             Card {
                 search_terms: String::new(),
                 title: title.clone(),
@@ -221,25 +232,31 @@ fn group_folders(tracks: &[LocalTrack]) -> Vec<Card> {
 }
 
 pub fn shorten_home_path(path: &Path) -> String {
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        let home_path = Path::new(&home);
-        if let Ok(rest) = path.strip_prefix(home_path) {
-            if rest.as_os_str().is_empty() {
-                return "~".to_owned();
-            }
-            return format!("~/{}", rest.to_string_lossy());
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    shorten_home_path_with(path, home.as_deref())
+}
+
+fn shorten_home_path_with(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home_path) = home
+        && let Ok(rest) = path.strip_prefix(home_path)
+    {
+        if rest.as_os_str().is_empty() {
+            return "~".to_owned();
         }
+        return format!("~/{}", rest.to_string_lossy());
     }
     path.to_string_lossy().into_owned()
 }
 
-fn folder_display_name(dir_path: &Path) -> String {
+fn folder_display_name_with(dir_path: &Path, home: Option<&Path>) -> String {
     dir_path
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
-        .unwrap_or_else(|| shorten_home_path(dir_path))
+        .unwrap_or_else(|| shorten_home_path_with(dir_path, home))
 }
 
 pub(super) fn split_artists(raw: &str) -> Vec<String> {

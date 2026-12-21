@@ -8,7 +8,7 @@ pub use platform::{PackageFormat, Version};
 use std::path::Path;
 use std::{
     fs,
-    io::Write,
+    io::{BufWriter, Write},
     path::PathBuf,
     sync::OnceLock,
     time::{Duration, Instant},
@@ -329,8 +329,10 @@ impl PartFileGuard {
         Self { path: Some(path) }
     }
 
-    fn disarm(&mut self) {
+    fn commit(mut self, destination: &std::path::Path) -> std::io::Result<()> {
+        fs::rename(self.path.as_ref().expect("临时文件路径"), destination)?;
         self.path = None;
+        Ok(())
     }
 }
 
@@ -340,6 +342,40 @@ impl Drop for PartFileGuard {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+fn write_package(
+    writer_dir: PathBuf,
+    writer_path: PathBuf,
+    mut chunk_rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+) -> Result<(String, PartFileGuard), String> {
+    fs::create_dir_all(&writer_dir).map_err(|_| "无法创建更新缓存目录。".to_owned())?;
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options
+        .open(&writer_path)
+        .map_err(|_| "无法创建本地安装包临时文件。".to_owned())?;
+    // 临时文件创建成功后才接管清理。下载取消时，后台任务仍持有守卫。
+    let guard = PartFileGuard::new(writer_path);
+    let mut writer = BufWriter::new(file);
+    let mut hasher = Sha256::new();
+    while let Some(chunk) = chunk_rx.blocking_recv() {
+        writer
+            .write_all(&chunk)
+            .map_err(|_| "写入本地安装包失败，请检查磁盘空间。".to_owned())?;
+        hasher.update(&chunk);
+    }
+    writer
+        .flush()
+        .map_err(|_| "写入本地安装包失败，请检查磁盘空间。".to_owned())?;
+    let file = writer
+        .into_inner()
+        .map_err(|_| "写入本地安装包失败，请检查磁盘空间。".to_owned())?;
+    file.sync_all()
+        .map_err(|_| "写入本地安装包失败，请检查磁盘空间。".to_owned())?;
+    Ok((hasher.finalize_hex(), guard))
 }
 
 pub async fn download_package(
@@ -355,10 +391,12 @@ pub async fn download_package(
     }
 
     let cache_dir = updates_cache_dir()?;
-    fs::create_dir_all(&cache_dir).map_err(|_| "无法创建更新缓存目录。".to_owned())?;
     let final_path = cache_dir.join(&asset.name);
-    let part_path = cache_dir.join(format!("{}.part", asset.name));
-    let mut part_guard = PartFileGuard::new(part_path.clone());
+    let part_path = cache_dir.join(format!(
+        ".{}-{:016x}.part",
+        asset.name,
+        rand::random::<u64>()
+    ));
 
     let client = http_client()?;
     let mut response = client
@@ -381,9 +419,10 @@ pub async fn download_package(
         return Err("安装包体积超出安全限制，请前往发布页手动下载。".into());
     }
 
-    let mut file =
-        fs::File::create(&part_path).map_err(|_| "无法创建本地安装包临时文件。".to_owned())?;
-    let mut hasher = Sha256::new();
+    let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(16);
+    let writer_task =
+        tokio::task::spawn_blocking(move || write_package(cache_dir, part_path, chunk_rx));
+
     let mut downloaded = 0_u64;
     let mut last_notify = Instant::now() - Duration::from_millis(200);
 
@@ -404,9 +443,14 @@ pub async fn download_package(
         if downloaded > MAX_PACKAGE_BYTES {
             return Err("安装包体积超出安全限制，已中止下载。".into());
         }
-        file.write_all(&chunk)
-            .map_err(|_| "写入本地安装包失败，请检查磁盘空间。".to_owned())?;
-        hasher.update(&chunk);
+        if chunk_tx.send(chunk.to_vec()).await.is_err() {
+            let err = writer_task
+                .await
+                .unwrap_or_else(|_| Err("写入本地安装包失败，请重试。".to_owned()))
+                .err()
+                .unwrap_or_else(|| "写入本地安装包失败，请重试。".to_owned());
+            return Err(err);
+        }
 
         if last_notify.elapsed() >= Duration::from_millis(80) {
             last_notify = Instant::now();
@@ -418,9 +462,10 @@ pub async fn download_package(
         }
     }
 
-    file.flush()
-        .map_err(|_| "写入本地安装包失败，请检查磁盘空间。".to_owned())?;
-    drop(file);
+    drop(chunk_tx);
+    let (actual_sha256, part_guard) = writer_task
+        .await
+        .unwrap_or_else(|_| Err("写入本地安装包失败，请重试。".to_owned()))?;
 
     let _ = progress_tx.send(DownloadProgress {
         downloaded,
@@ -428,7 +473,6 @@ pub async fn download_package(
         stage: DownloadStage::Downloading,
     });
 
-    let actual_sha256 = hasher.finalize_hex();
     let verified_sha256 = if let Some(checksums) = release.checksums_asset.as_ref() {
         let _ = progress_tx.send(DownloadProgress {
             downloaded,
@@ -444,8 +488,11 @@ pub async fn download_package(
         false
     };
 
-    fs::rename(&part_path, &final_path).map_err(|_| "保存安装包失败，请重试。".to_owned())?;
-    part_guard.disarm();
+    let rename_dst = final_path.clone();
+    tokio::task::spawn_blocking(move || part_guard.commit(&rename_dst))
+        .await
+        .map_err(|_| "保存安装包失败，请重试。".to_owned())?
+        .map_err(|_| "保存安装包失败，请重试。".to_owned())?;
 
     Ok(DownloadedPackage {
         install_command: release.package_format.install_command(&final_path),
@@ -735,4 +782,25 @@ mod tests {
             "此版本未附带更新说明。"
         );
     }
+}
+
+#[test]
+fn cancelled_package_writer_removes_only_its_own_file() {
+    let dir = crate::local::tests::TestDir::new();
+    let path = dir.0.join("download.part");
+    let write = || {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        tx.try_send(vec![1, 2, 3]).unwrap();
+        drop(tx);
+        write_package(dir.0.clone(), path.clone(), rx)
+    };
+    let (_, guard) = write().unwrap();
+    assert!(path.exists());
+    assert!(write().is_err());
+    assert_eq!(fs::read(&path).unwrap(), [1, 2, 3]);
+    drop(guard);
+    assert!(!path.exists());
+    let target = dir.0.join("download.deb");
+    write().unwrap().1.commit(&target).unwrap();
+    assert_eq!(fs::read(target).unwrap(), [1, 2, 3]);
 }

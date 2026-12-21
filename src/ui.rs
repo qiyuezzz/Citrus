@@ -67,6 +67,7 @@ pub struct Ui {
     pub window: adw::ApplicationWindow,
     pub api: Api,
     pub runtime: tokio::runtime::Handle,
+    settings_writer: crate::settings::SettingsWriter,
     pub player: Player,
     pub theme: Rc<CoverTheme>,
     play_in_background: Cell<bool>,
@@ -213,7 +214,7 @@ impl Ui {
     }
 
     fn save_settings(&self) {
-        Settings {
+        self.settings_writer.save(Settings {
             cover_gradient: self.theme.is_enabled(),
             top_bar_lyrics: self.player.top_bar_lyrics(),
             play_in_background: self.play_in_background.get(),
@@ -225,8 +226,7 @@ impl Ui {
             local_sort: self.local.sort(),
             liked_sort: self.liked.sort(),
             home_page: self.home_page.get(),
-        }
-        .save();
+        });
     }
 
     pub fn set_cover_gradient(&self, enabled: bool) {

@@ -84,13 +84,16 @@ fn normalize_callback(body: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-pub fn new_qq_client(credential: Option<Credential>) -> qqmusic_api::Result<Client> {
+pub fn new_qq_transport() -> qqmusic_api::Result<Arc<dyn ApiTransport>> {
     let transport = ReqwestApiTransport::new(Default::default())?;
-    Ok(Client::new_with_transport(
-        credential,
-        Some(Platform::Web),
-        Arc::new(LoginTransport::new(Arc::new(transport))),
-    ))
+    Ok(Arc::new(LoginTransport::new(Arc::new(transport))))
+}
+
+pub fn new_qq_client_with_transport(
+    credential: Option<Credential>,
+    transport: Arc<dyn ApiTransport>,
+) -> Client {
+    Client::new_with_transport(credential, Some(Platform::Web), transport)
 }
 
 #[cfg(test)]

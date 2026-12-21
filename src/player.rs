@@ -54,6 +54,9 @@ pub struct Player {
     pending_seek: Cell<Option<f64>>,
     seek_target: Cell<Option<f64>>,
     seek_timer: RefCell<Option<glib::SourceId>>,
+    last_elapsed_secs: Cell<Option<u64>>,
+    last_total_secs: Cell<Option<u64>>,
+    last_seekable: Cell<Option<bool>>,
     title: gtk::Label,
     cover: gtk::Overlay,
     picture: RefCell<gtk::Picture>,
@@ -138,6 +141,9 @@ impl Player {
         self.order.borrow_mut().reset_queue(0, 0);
         self.loading.set(false);
         self.loaded.set(false);
+        self.last_elapsed_secs.set(None);
+        self.last_total_secs.set(None);
+        self.last_seekable.set(None);
         self.mpris_art_url.replace(None);
         self.reset_lyrics("尚未播放", "", "播放歌曲后显示歌词");
         self.stop_media();

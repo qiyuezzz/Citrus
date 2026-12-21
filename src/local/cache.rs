@@ -29,7 +29,17 @@ pub(super) fn read(path: &Path) -> HashMap<PathBuf, LocalTrack> {
     let Ok(data) = fs::read(path) else {
         return HashMap::new();
     };
-    // 逐条解析以便单条损坏时继续复用其他歌曲。
+    if let Ok(file) = serde_json::from_slice::<CacheFile<Vec<LocalTrack>>>(&data) {
+        if file.version != VERSION {
+            return HashMap::new();
+        }
+        return file
+            .tracks
+            .into_iter()
+            .filter_map(normalize_cached_track)
+            .collect();
+    }
+    // 单次解析失败时逐条解析，以便单条损坏时继续复用其他歌曲。
     let Ok(file) = serde_json::from_slice::<CacheFile<Vec<&RawValue>>>(&data) else {
         return HashMap::new();
     };
@@ -39,16 +49,20 @@ pub(super) fn read(path: &Path) -> HashMap<PathBuf, LocalTrack> {
     file.tracks
         .into_iter()
         .filter_map(|raw| {
-            let mut track: LocalTrack = serde_json::from_str(raw.get()).ok()?;
-            if track.path.as_os_str().is_empty() || track.title.is_empty() {
-                return None;
-            }
-            if track.dir_path.as_os_str().is_empty() {
-                track.dir_path = track.path.parent()?.to_owned();
-            }
-            Some((track.path.clone(), track))
+            let track: LocalTrack = serde_json::from_str(raw.get()).ok()?;
+            normalize_cached_track(track)
         })
         .collect()
+}
+
+fn normalize_cached_track(mut track: LocalTrack) -> Option<(PathBuf, LocalTrack)> {
+    if track.path.as_os_str().is_empty() || track.title.is_empty() {
+        return None;
+    }
+    if track.dir_path.as_os_str().is_empty() {
+        track.dir_path = track.path.parent()?.to_owned();
+    }
+    Some((track.path.clone(), track))
 }
 
 pub(super) struct Pending {
