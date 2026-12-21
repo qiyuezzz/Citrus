@@ -437,6 +437,22 @@ impl Ui {
         sync_drawer(&split);
         split.connect_collapsed_notify(sync_drawer);
 
+        let sync_title_buttons = glib::clone!(
+            #[weak]
+            sidebar_header,
+            #[weak]
+            content_header,
+            move |split: &adw::OverlaySplitView| {
+                let sidebar_pinned =
+                    sidebar_owns_start_title_buttons(split.is_collapsed(), split.shows_sidebar());
+                sidebar_header.set_show_start_title_buttons(sidebar_pinned);
+                content_header.set_show_start_title_buttons(!sidebar_pinned);
+            }
+        );
+        sync_title_buttons(&split);
+        split.connect_collapsed_notify(sync_title_buttons.clone());
+        split.connect_show_sidebar_notify(sync_title_buttons);
+
         shell.set_content(Some(&split));
         shell.add_bottom_bar(&player.mini_bar);
 
@@ -547,10 +563,22 @@ impl Ui {
     }
 }
 
+fn sidebar_owns_start_title_buttons(collapsed: bool, show_sidebar: bool) -> bool {
+    !collapsed && show_sidebar
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{COMPACT_BREAKPOINT_PX, MEDIUM_BREAKPOINT_PX};
+    use super::{COMPACT_BREAKPOINT_PX, MEDIUM_BREAKPOINT_PX, sidebar_owns_start_title_buttons};
     use crate::settings::{DEFAULT_WINDOW_WIDTH, MIN_WINDOW_WIDTH};
+
+    #[test]
+    fn start_title_buttons_stay_visible_when_sidebar_collapses_or_hides() {
+        assert!(sidebar_owns_start_title_buttons(false, true));
+        assert!(!sidebar_owns_start_title_buttons(false, false));
+        assert!(!sidebar_owns_start_title_buttons(true, true));
+        assert!(!sidebar_owns_start_title_buttons(true, false));
+    }
 
     #[test]
     fn breakpoints_preserve_two_columns_until_pane_collapses() {

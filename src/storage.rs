@@ -11,6 +11,21 @@ pub fn data_file(name: &str) -> PathBuf {
 }
 
 pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    save_with(path, |writer| {
+        serde_json::to_writer(writer, value).map_err(Into::into)
+    })
+}
+
+pub fn save_pretty(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    save_with(path, |writer| {
+        serde_json::to_writer_pretty(writer, value).map_err(Into::into)
+    })
+}
+
+fn save_with(
+    path: &Path,
+    write_fn: impl FnOnce(&mut BufWriter<fs::File>) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
     let temp = parent.join(format!(".save-{:016x}.tmp", rand::random::<u64>()));
@@ -20,9 +35,11 @@ pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut writer = BufWriter::new(options.open(&temp)?);
     let result = (|| -> io::Result<()> {
-        serde_json::to_writer(&mut writer, value)?;
+        write_fn(&mut writer)?;
         writer.flush()?;
-        drop(writer);
+        let file = writer.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(&temp, path)
     })();
     if result.is_err() {

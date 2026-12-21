@@ -24,6 +24,7 @@ pub(super) fn open_qq_oauth(
     status: &gtk::Label,
     generation: &Rc<Cell<u64>>,
     auth_window_slot: &Rc<RefCell<Option<glib::WeakRef<adw::Window>>>>,
+    active_task: &Rc<RefCell<Option<tokio::task::AbortHandle>>>,
     id: u64,
 ) {
     let restore_controls = |msg: Option<&str>| {
@@ -91,6 +92,8 @@ pub(super) fn open_qq_oauth(
         #[strong]
         generation,
         #[strong]
+        active_task,
+        #[strong]
         consumed,
         #[strong]
         expected_state,
@@ -147,8 +150,10 @@ pub(super) fn open_qq_oauth(
                         };
                         status.set_text("授权成功，正在登录 QQ 音乐…");
                         let api = ui.api.clone();
-                        let task =
-                            ui.run_request(async move { api.exchange_oauth_code(&code).await });
+                        let handle = ui
+                            .runtime
+                            .spawn(async move { api.exchange_oauth_code(&code).await });
+                        active_task.replace(Some(handle.abort_handle()));
                         let weak_ui = Rc::downgrade(&ui);
                         let weak_dialog = dialog.downgrade();
                         let weak_quick = quick_btn.downgrade();
@@ -156,11 +161,15 @@ pub(super) fn open_qq_oauth(
                         let weak_channels = channels.downgrade();
                         let weak_status = status.downgrade();
                         let gen_ref = generation.clone();
+                        let task_slot = active_task.clone();
                         glib::spawn_future_local(async move {
-                            let result = task.await;
+                            let result = handle
+                                .await
+                                .unwrap_or_else(|_| Err(crate::api::Error::new("网络任务已中断")));
                             if gen_ref.get() != id {
                                 return;
                             }
+                            let _ = task_slot.borrow_mut().take();
                             let Some(dialog) = weak_dialog.upgrade().filter(|d| d.is_mapped())
                             else {
                                 return;
@@ -169,8 +178,7 @@ pub(super) fn open_qq_oauth(
                                 Ok((credential, profile)) => {
                                     dialog.close();
                                     if let Some(ui) = weak_ui.upgrade() {
-                                        ui.finish_login(credential, profile);
-                                        ui.report("已登录 QQ 音乐");
+                                        ui.complete_login(credential, profile);
                                     }
                                 }
                                 Err(error) => {
@@ -217,16 +225,23 @@ pub(super) fn open_qq_oauth(
         #[strong]
         generation,
         #[strong]
+        active_task,
+        #[strong]
         consumed,
         #[upgrade_or]
         glib::Propagation::Proceed,
         move |_| {
-            if !consumed.get() && generation.get() == id && dialog.is_mapped() {
+            if !consumed.get() && generation.get() == id {
                 generation.set(id + 1);
-                quick_btn.set_sensitive(true);
-                start.set_sensitive(true);
-                channels.set_sensitive(true);
-                status.set_text("已取消 QQ 快捷登录。");
+                if let Some(handle) = active_task.borrow_mut().take() {
+                    handle.abort();
+                }
+                if dialog.is_mapped() {
+                    quick_btn.set_sensitive(true);
+                    start.set_sensitive(true);
+                    channels.set_sensitive(true);
+                    status.set_text("已取消 QQ 快捷登录。");
+                }
             }
             glib::Propagation::Proceed
         }

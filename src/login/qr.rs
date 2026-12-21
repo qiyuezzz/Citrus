@@ -27,11 +27,12 @@ impl QrView {
         // 轮询可能持续数分钟，只保留网络请求所需的对象，让窗口可以正常释放。
         drop(ui);
 
-        let qr = match request(&runtime, {
-            let api = api.clone();
-            async move { api.create_qr(channel).await }
-        })
-        .await
+        let qr = match self
+            .request(&runtime, {
+                let api = api.clone();
+                async move { api.create_qr(channel).await }
+            })
+            .await
         {
             Ok(qr) => qr,
             Err(error) => {
@@ -55,11 +56,12 @@ impl QrView {
             if !self.active() {
                 break;
             }
-            let result = request(&runtime, {
-                let (api, qr) = (api.clone(), qr.clone());
-                async move { api.poll_qr(&qr).await }
-            })
-            .await;
+            let result = self
+                .request(&runtime, {
+                    let (api, qr) = (api.clone(), qr.clone());
+                    async move { api.poll_qr(&qr).await }
+                })
+                .await;
             let poll = match result {
                 Ok(poll) => {
                     missed_polls = 0;
@@ -93,8 +95,7 @@ impl QrView {
                         if let Some(dialog) = self.dialog.upgrade() {
                             dialog.close();
                         }
-                        ui.finish_login(*credential, profile);
-                        ui.report("已登录 QQ 音乐");
+                        ui.complete_login(*credential, profile);
                     }
                     return;
                 }
@@ -145,14 +146,19 @@ impl QrView {
             start.set_sensitive(true);
         }
     }
-}
-
-async fn request<T: Send + 'static>(
-    runtime: &tokio::runtime::Handle,
-    future: impl Future<Output = Result<T>> + Send + 'static,
-) -> Result<T> {
-    runtime
-        .spawn(future)
-        .await
-        .unwrap_or_else(|_| Err(Error::new("网络任务已中断")))
+    async fn request<T: Send + 'static>(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        future: impl Future<Output = Result<T>> + Send + 'static,
+    ) -> Result<T> {
+        let handle = runtime.spawn(future);
+        self.active_task.replace(Some(handle.abort_handle()));
+        let result = handle
+            .await
+            .unwrap_or_else(|_| Err(Error::new("网络任务已中断")));
+        if self.active() {
+            let _ = self.active_task.borrow_mut().take();
+        }
+        result
+    }
 }

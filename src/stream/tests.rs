@@ -516,6 +516,60 @@ fn refreshes_expired_url_on_403() {
 }
 
 #[test]
+fn retries_url_refresh_after_initial_refresh_failure() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let http = reqwest::Client::new();
+    let data: Arc<Vec<u8>> = Arc::new((0..(256 * 1024)).map(|i| (i % 211) as u8).collect());
+
+    let (url, _hits, server) = spawn_test_server(data.clone(), ServerBehavior::ExpireInitialUrl);
+    let fresh_url = url.replace("/audio.bin", "/fresh.bin");
+    let refresh_calls = Arc::new(AtomicUsize::new(0));
+    let refresh_calls_clone = refresh_calls.clone();
+
+    let opened = rt
+        .block_on(OpenedAudio::open(
+            http.clone(),
+            url.clone(),
+            rt.handle().clone(),
+        ))
+        .unwrap()
+        .with_url_refresher(Arc::new(move || {
+            let attempt = refresh_calls_clone.fetch_add(1, Ordering::SeqCst);
+            let fresh = fresh_url.clone();
+            Box::pin(async move {
+                if attempt == 0 {
+                    Err("temporary refresh error".to_owned())
+                } else {
+                    Ok(fresh)
+                }
+            })
+        }));
+    let stream = HttpAudioStream::from_opened(opened);
+
+    let mut received = Vec::with_capacity(data.len());
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = stream.read(&mut buf, gio::Cancellable::NONE).unwrap();
+        if n == 0 {
+            break;
+        }
+        received.extend_from_slice(&buf[..n]);
+    }
+
+    assert_eq!(received.len(), data.len());
+    assert_eq!(&received[..], &data[..]);
+    assert_eq!(refresh_calls.load(Ordering::SeqCst), 2);
+
+    stream.close(gio::Cancellable::NONE).unwrap();
+    let _ = rt.block_on(http.get(url.replace("/audio.bin", "/quit")).send());
+    let _ = server.join();
+}
+
+#[test]
 fn slow_range_connect_is_not_cancelled_by_read_wait_timeout() {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

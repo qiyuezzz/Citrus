@@ -100,6 +100,14 @@ where
                     "HTTP server returned range past requested offset".into(),
                 );
             }
+            if start / CHUNK_SIZE == target / CHUNK_SIZE {
+                let existing_len = state.chunks.get(&(start / CHUNK_SIZE)).map_or(0, Vec::len);
+                if (start % CHUNK_SIZE) as usize > existing_len {
+                    return OpenResult::Fatal(
+                        "HTTP server returned unaligned partial content".into(),
+                    );
+                }
+            }
             if state.total_len.is_none() {
                 state.total_len = range_total;
             }
@@ -153,11 +161,11 @@ where
             if let Some(refresher) = &fetcher.url_refresher
                 && !fetcher.refreshed_for_streak
             {
-                fetcher.refreshed_for_streak = true;
                 match race_cancel_retarget(cancel_fut, retarget_fut, (refresher)()).await {
                     WaitOutcome::Cancelled => return OpenResult::Cancelled,
                     WaitOutcome::Retargeted => return OpenResult::Retargeted,
                     WaitOutcome::Ready(Ok(new_url)) => {
+                        fetcher.refreshed_for_streak = true;
                         fetcher.url = new_url;
                         continue;
                     }

@@ -286,10 +286,15 @@ impl Settings {
         }
     }
 
+    #[cfg(test)]
     pub fn from_json(raw: &str) -> Self {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
             return Self::default();
         };
+        Self::from_value(value)
+    }
+
+    fn from_value(value: serde_json::Value) -> Self {
         let window_width = value["window_width"]
             .as_i64()
             .and_then(|v| i32::try_from(v).ok())
@@ -361,22 +366,36 @@ impl Settings {
         let Some(path) = Self::path() else {
             return Self::default();
         };
-        let Ok(raw) = fs::read_to_string(path) else {
-            return Self::default();
+        Self::load_from(&path)
+    }
+
+    fn load_from(path: &std::path::Path) -> Self {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("无法读取偏好设置：{e}");
+                }
+                return Self::default();
+            }
         };
-        Self::from_json(&raw)
+        if let Ok(value @ serde_json::Value::Object(_)) = serde_json::from_slice(&bytes) {
+            return Self::from_value(value);
+        }
+        let backup = path.with_extension("json.corrupt");
+        match fs::write(&backup, bytes) {
+            Ok(()) => eprintln!("偏好设置文件已损坏，已备份至 {}", backup.display()),
+            Err(e) => eprintln!("偏好设置文件已损坏，备份失败：{e}"),
+        }
+        Self::default()
     }
 
     pub fn save(&self) {
         let Some(path) = Self::path() else {
             return;
         };
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let body = self.to_json_value();
-        if let Ok(serialized) = serde_json::to_string_pretty(&body) {
-            let _ = fs::write(path, serialized);
+        if let Err(e) = crate::storage::save_pretty(&path, &self.to_json_value()) {
+            eprintln!("无法保存偏好设置：{e}");
         }
     }
 }
@@ -682,5 +701,31 @@ mod tests {
         assert!(clamped.maximized);
 
         assert_eq!(Settings::from_json("not json"), defaults);
+    }
+
+    #[test]
+    fn load_from_backs_up_corrupt_settings_and_save_pretty_roundtrips() {
+        let dir = crate::local::tests::TestDir::new();
+        let path = dir.0.join("settings.json");
+        fs::write(&path, "{broken").unwrap();
+        assert_eq!(Settings::load_from(&path), Settings::default());
+        assert_eq!(
+            fs::read_to_string(path.with_extension("json.corrupt")).unwrap(),
+            "{broken"
+        );
+
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert_eq!(Settings::load_from(&path), Settings::default());
+        assert_eq!(
+            fs::read(path.with_extension("json.corrupt")).unwrap(),
+            [0xff, 0xfe]
+        );
+        let custom = Settings {
+            cover_gradient: false,
+            local_folders: vec!["/music/a".into()],
+            ..Settings::default()
+        };
+        crate::storage::save_pretty(&path, &custom.to_json_value()).unwrap();
+        assert_eq!(Settings::load_from(&path), custom);
     }
 }

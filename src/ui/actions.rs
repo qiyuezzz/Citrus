@@ -90,6 +90,10 @@ impl Ui {
             }
         ));
         self.window.add_action(&refresh_action);
+        self.refresh
+            .bind_property("sensitive", &refresh_action, "enabled")
+            .sync_create()
+            .build();
 
         let back_action = gio::SimpleAction::new("back", None);
         back_action.connect_activate(glib::clone!(
@@ -100,6 +104,10 @@ impl Ui {
             }
         ));
         self.window.add_action(&back_action);
+        self.back
+            .bind_property("visible", &back_action, "enabled")
+            .sync_create()
+            .build();
 
         let home_action = gio::SimpleAction::new("home", None);
         home_action.connect_activate(glib::clone!(

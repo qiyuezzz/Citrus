@@ -27,10 +27,14 @@ impl Ui {
             let restored = task.await;
             let Some(ui) = weak.upgrade() else { return };
             ui.restoring_account.set(false);
-            if let Ok(Some((credential, profile))) = restored
+            if let Ok(Some((credential, profile, needs_save))) = restored
                 && ui.account_epoch.get() == epoch
                 && ui.account.borrow().is_none()
             {
+                if needs_save {
+                    ui.runtime
+                        .spawn(ui.api.persist_credential(credential.clone()));
+                }
                 ui.finish_login(credential, profile);
                 return;
             }
@@ -58,6 +62,29 @@ impl Ui {
         if let Some(url) = profile.avatar_url {
             self.load_account_avatar(url, self.account_epoch.get());
         }
+    }
+
+    pub fn complete_login(
+        self: &Rc<Self>,
+        credential: qqmusic_api::Credential,
+        profile: AccountProfile,
+    ) {
+        self.finish_login(credential.clone(), profile);
+        let epoch = self.account_epoch.get();
+        let task = self.runtime.spawn(self.api.persist_credential(credential));
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = task.await;
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.account_epoch.get() != epoch {
+                return;
+            }
+            if matches!(result, Ok(Ok(()))) {
+                ui.report("已登录 QQ 音乐");
+            } else {
+                ui.report("已登录 QQ 音乐，但未能保存到系统凭据库，下次启动需重新登录");
+            }
+        });
     }
 
     pub fn set_account(self: &Rc<Self>, account: Option<Account>) {
@@ -109,10 +136,7 @@ impl Ui {
             && self.credential().is_some()
             && self.account_epoch.get() == expected_epoch
         {
-            let api = self.api.clone();
-            self.runtime.spawn(async move {
-                api.logout().await;
-            });
+            self.runtime.spawn(self.api.logout());
             self.set_account(None);
             self.report("QQ 音乐登录已过期，请重新登录。");
             return true;

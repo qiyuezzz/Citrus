@@ -91,31 +91,43 @@ impl Player {
                         return;
                     }
                     ui.player.buttons();
-                    let next_index = {
-                        let len = ui.player.queue.borrow().len();
-                        let current = ui.player.index.get();
-                        ui.player.order.borrow_mut().next_on_ended(len, current)
-                    };
-                    if let Some(index) = next_index {
-                        let weak = Rc::downgrade(&ui);
-                        glib::idle_add_local_once(move || {
-                            if let Some(ui) = weak.upgrade()
-                                && ui.player.media_id.get() == id
-                                && ui.player.current_media().is_ended()
-                            {
-                                ui.play(index);
-                            }
-                        });
-                    } else {
-                        ui.maybe_prefetch_queue(true);
-                    }
+                    let weak = Rc::downgrade(&ui);
+                    glib::idle_add_local_once(move || {
+                        let Some(ui) = weak.upgrade() else {
+                            return;
+                        };
+                        if ui.player.media_id.get() != id || !ui.player.current_media().is_ended() {
+                            return;
+                        }
+                        let next_index = {
+                            let len = ui.player.queue.borrow().len();
+                            let current = ui.player.index.get();
+                            ui.player.order.borrow_mut().next_on_ended(len, current)
+                        };
+                        if let Some(index) = next_index {
+                            ui.play(index);
+                        } else {
+                            ui.maybe_prefetch_queue(true);
+                        }
+                    });
                 }
             ));
             media.connect_error_notify(glib::clone!(
                 #[weak]
                 ui,
                 move |media| {
-                    if ui.player.media_id.get() == id && media.error().is_some() {
+                    if ui.player.media_id.get() == id
+                        && let Some(err) = media.error()
+                    {
+                        eprintln!("媒体播放错误：{err}");
+                        if let Some(stream) = ui.player.audio_stream.borrow_mut().take() {
+                            stream.abort();
+                        }
+                        ui.player.loaded.set(false);
+                        ui.player.resume_us.take();
+                        ui.player.seek_target.set(None);
+                        ui.player.pending_seek.set(None);
+                        ui.player.cancel_seek_timer();
                         let is_local = ui.player.track().is_some_and(|t| t.is_local());
                         ui.report(if is_local {
                             "本地音频播放失败，请检查文件是否损坏或系统缺少对应解码插件。"
@@ -123,6 +135,7 @@ impl Player {
                             "音频播放失败，请检查网络、音频解码插件或尝试其他歌曲。"
                         });
                         ui.player.buttons();
+                        ui.player.sync_time();
                     }
                 }
             ));
@@ -146,6 +159,9 @@ impl Player {
     }
 
     pub(super) fn seek_to_seconds(&self, raw_target: f64) {
+        if !raw_target.is_finite() {
+            return;
+        }
         let media = self.current_media();
         if !self.loaded.get() || !media.is_seekable() || media.error().is_some() {
             return;

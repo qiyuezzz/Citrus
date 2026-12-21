@@ -11,10 +11,10 @@ use std::rc::Rc;
 
 impl Ui {
     pub fn show_create_playlist_dialog(self: &Rc<Self>, initial_track: Option<Track>) {
-        let Some(credential) = self.credential() else {
+        if self.credential().is_none() {
             self.report("请先登录 QQ 音乐");
             return;
-        };
+        }
         let body = if initial_track.is_some() {
             "输入歌单名称，创建后将自动添加当前歌曲。"
         } else {
@@ -60,7 +60,10 @@ impl Ui {
                             return;
                         }
                     };
-                    let cred = credential.clone();
+                    let Some(cred) = ui.credential() else {
+                        ui.report("请先登录 QQ 音乐");
+                        return;
+                    };
                     let account_epoch = ui.account_epoch();
                     let api = ui.api.clone();
                     let track_to_add = initial_track.clone();
@@ -120,10 +123,10 @@ impl Ui {
     }
 
     pub(super) fn show_rename_playlist_dialog(self: &Rc<Self>, dir_id: u64, current_name: String) {
-        let Some(credential) = self.credential() else {
+        if self.credential().is_none() {
             self.report("请先登录 QQ 音乐");
             return;
-        };
+        }
         let dialog = adw::AlertDialog::new(Some("重命名歌单"), Some("输入新的歌单名称。"));
         let entry = gtk::Entry::builder()
             .text(&current_name)
@@ -167,7 +170,10 @@ impl Ui {
                             return;
                         }
                     };
-                    let cred = credential.clone();
+                    let Some(cred) = ui.credential() else {
+                        ui.report("请先登录 QQ 音乐");
+                        return;
+                    };
                     let account_epoch = ui.account_epoch();
                     let api = ui.api.clone();
                     let saved_name = new_name.clone();
@@ -243,10 +249,10 @@ impl Ui {
     }
 
     pub(super) fn confirm_delete_playlist(self: &Rc<Self>, id: String, dir_id: u64, name: String) {
-        let Some(credential) = self.credential() else {
+        if self.credential().is_none() {
             self.report("请先登录 QQ 音乐");
             return;
-        };
+        }
         let dialog = adw::AlertDialog::new(
             Some("删除歌单"),
             Some(&format!("确定要删除自建歌单「{name}」吗？此操作无法撤销。")),
@@ -265,7 +271,10 @@ impl Ui {
                     if response != "delete" {
                         return;
                     }
-                    let cred = credential.clone();
+                    let Some(cred) = ui.credential() else {
+                        ui.report("请先登录 QQ 音乐");
+                        return;
+                    };
                     let account_epoch = ui.account_epoch();
                     let api = ui.api.clone();
                     let deleted_name = name.clone();

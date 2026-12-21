@@ -117,7 +117,7 @@ impl Player {
                         let restored = player.last_volume.get();
                         player
                             .volume
-                            .set_value(if restored > 0.05 { restored } else { 0.7 });
+                            .set_value(if restored > 0.001 { restored } else { 0.7 });
                     }
                 }
             ));
@@ -146,7 +146,16 @@ impl Player {
                 glib::Propagation::Proceed,
                 move |_, event| {
                     match event.event_type() {
-                        gdk::EventType::ButtonPress | gdk::EventType::TouchBegin => {
+                        gdk::EventType::ButtonPress => {
+                            if event
+                                .downcast_ref::<gdk::ButtonEvent>()
+                                .is_some_and(|e| e.button() == gdk::BUTTON_PRIMARY)
+                            {
+                                ui.player.dragging.set(true);
+                                ui.player.cancel_seek_timer();
+                            }
+                        }
+                        gdk::EventType::TouchBegin => {
                             ui.player.dragging.set(true);
                             ui.player.cancel_seek_timer();
                         }

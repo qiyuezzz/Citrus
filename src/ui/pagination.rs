@@ -15,6 +15,10 @@ fn shifted_offset(cursor: Option<u64>, inserted: bool) -> Option<u64> {
     })
 }
 
+fn should_fill_viewport(upper: f64, page_size: f64, loaded_pages: usize) -> bool {
+    upper > 0.0 && upper <= page_size + 120.0 && loaded_pages < super::MAX_AUTO_PAGES
+}
+
 impl Ui {
     // 仅用于按 song_begin 分页的列表。游标包含被过滤的歌曲，不能用可见行数代替。
     pub(super) fn adjust_offset(self: &Rc<Self>, inserted: bool) {
@@ -46,7 +50,7 @@ impl Ui {
                 return;
             }
             let adj = ui.scroll.vadjustment();
-            if adj.upper() <= adj.page_size() + 120.0 {
+            if should_fill_viewport(adj.upper(), adj.page_size(), ui.loaded_pages.get()) {
                 ui.load_more();
             }
         });
@@ -131,12 +135,13 @@ impl Ui {
                         ui.banner.set_revealed(true);
                     }
                     let added_tracks = !content.tracks.is_empty();
+                    let added_cards = !content.cards.is_empty();
                     if let Some(qid) = active_qid
                         && added_tracks
                     {
                         ui.player.append_queue_tracks(qid, &content.tracks);
                     }
-                    if !content.cards.is_empty()
+                    if added_cards
                         && let Some(grid) = ui
                             .card_grid
                             .borrow()
@@ -159,7 +164,7 @@ impl Ui {
                     if let Some(qid) = active_qid {
                         ui.finish_queue_page(qid, content.next, added_tracks);
                     }
-                    if content.next.is_some() {
+                    if content.next.is_some() && (added_tracks || added_cards) {
                         ui.schedule_fill_viewport(request);
                     }
                 }
@@ -192,4 +197,13 @@ fn edits_shift_offsets_without_reopening_finished_pages() {
     assert_eq!(shifted_offset(Some(40), true), Some(41));
     assert_eq!(shifted_offset(None, true), None);
     assert_eq!(shifted_offset(Some(0), false), Some(0));
+}
+
+#[test]
+fn should_fill_viewport_guards_zero_height_and_page_cap() {
+    assert!(!should_fill_viewport(0.0, 0.0, 1));
+    assert!(should_fill_viewport(500.0, 600.0, 1));
+    assert!(should_fill_viewport(720.0, 600.0, 1));
+    assert!(!should_fill_viewport(721.0, 600.0, 1));
+    assert!(!should_fill_viewport(500.0, 600.0, super::MAX_AUTO_PAGES));
 }

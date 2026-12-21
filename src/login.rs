@@ -80,17 +80,19 @@ pub fn show(ui: &Rc<Ui>) {
                 button.set_sensitive(false);
                 status.set_text("正在退出…");
                 status.set_visible(true);
-                let api = ui.api.clone();
-                let task = ui.runtime.spawn(async move {
-                    api.logout().await;
-                });
+                let epoch = ui.account_epoch();
+                let task = ui.runtime.spawn(ui.api.logout());
                 let weak_ui = Rc::downgrade(&ui);
                 let weak_dialog = dialog.downgrade();
                 glib::spawn_future_local(async move {
-                    let _ = task.await;
-                    if let Some(ui) = weak_ui.upgrade() {
+                    let result = task.await;
+                    if let Some(ui) = weak_ui.upgrade().filter(|ui| ui.account_epoch() == epoch) {
                         ui.set_account(None);
-                        ui.report("已退出 QQ 音乐");
+                        if matches!(result, Ok(Ok(()))) {
+                            ui.report("已退出 QQ 音乐");
+                        } else {
+                            ui.report("已退出当前会话，但未能清除系统凭据库中的登录信息");
+                        }
                     }
                     if let Some(dialog) = weak_dialog.upgrade() {
                         dialog.close();
@@ -162,12 +164,17 @@ fn login_options(ui: &Rc<Ui>, dialog: &adw::Dialog, content: &gtk::Box) {
 
     let generation = Rc::new(Cell::new(0_u64));
     let auth_window: Rc<RefCell<Option<glib::WeakRef<adw::Window>>>> = Rc::new(RefCell::new(None));
+    let active_task: Rc<RefCell<Option<tokio::task::AbortHandle>>> = Rc::new(RefCell::new(None));
 
     dialog.connect_closed({
         let generation = generation.clone();
         let auth_window = auth_window.clone();
+        let active_task = active_task.clone();
         move |_| {
             generation.set(generation.get() + 1);
+            if let Some(handle) = active_task.borrow_mut().take() {
+                handle.abort();
+            }
             if let Some(win) = auth_window.borrow_mut().take().and_then(|w| w.upgrade()) {
                 win.close();
             }
@@ -191,9 +198,14 @@ fn login_options(ui: &Rc<Ui>, dialog: &adw::Dialog, content: &gtk::Box) {
         generation,
         #[strong]
         auth_window,
+        #[strong]
+        active_task,
         move |quick_btn| {
             let id = generation.get() + 1;
             generation.set(id);
+            if let Some(handle) = active_task.borrow_mut().take() {
+                handle.abort();
+            }
             if let Some(win) = auth_window.borrow_mut().take().and_then(|w| w.upgrade()) {
                 win.close();
             }
@@ -211,6 +223,7 @@ fn login_options(ui: &Rc<Ui>, dialog: &adw::Dialog, content: &gtk::Box) {
                 &status,
                 &generation,
                 &auth_window,
+                &active_task,
                 id,
             );
         }
@@ -235,12 +248,17 @@ fn login_options(ui: &Rc<Ui>, dialog: &adw::Dialog, content: &gtk::Box) {
         generation,
         #[strong]
         auth_window,
+        #[strong]
+        active_task,
         move |button| {
             let Some(&(channel, scanner)) = CHANNELS.get(channels.selected() as usize) else {
                 return;
             };
             let id = generation.get() + 1;
             generation.set(id);
+            if let Some(handle) = active_task.borrow_mut().take() {
+                handle.abort();
+            }
             if let Some(win) = auth_window.borrow_mut().take().and_then(|w| w.upgrade()) {
                 win.close();
             }
@@ -259,6 +277,7 @@ fn login_options(ui: &Rc<Ui>, dialog: &adw::Dialog, content: &gtk::Box) {
                 quick_btn: quick_btn.downgrade(),
                 start: button.downgrade(),
                 generation: generation.clone(),
+                active_task: active_task.clone(),
                 id,
             };
             glib::spawn_future_local(async move {
@@ -278,5 +297,6 @@ struct QrView {
     quick_btn: glib::WeakRef<gtk::Button>,
     start: glib::WeakRef<gtk::Button>,
     generation: Rc<Cell<u64>>,
+    active_task: Rc<RefCell<Option<tokio::task::AbortHandle>>>,
     id: u64,
 }

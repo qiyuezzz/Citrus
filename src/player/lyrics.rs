@@ -19,16 +19,31 @@ impl Player {
     }
 
     pub fn scroll_sheet_to_active(&self) {
-        let view = self.sheet_lyrics.clone();
-        let active = self.active_lyric.clone();
+        let Some(weak_ui) = self.ui_ref.borrow().clone() else {
+            return;
+        };
+        let request = self.request.get();
         glib::idle_add_local_once(move || {
-            if view.scroll.vadjustment().page_size() > 0.0 {
-                view.set_active(active.get(), true);
+            let Some(ui) = weak_ui.upgrade() else {
+                return;
+            };
+            if !ui.player.is_request(request) || !ui.is_lyrics_sheet_open() {
+                return;
+            }
+            if ui.player.sheet_lyrics.scroll.vadjustment().page_size() > 0.0 {
+                let active = ui.player.active_lyric.get();
+                ui.player.sheet_lyrics.set_active(active, true);
             } else {
-                let view_retry = view.clone();
-                let active_retry = active.clone();
+                let weak_retry = weak_ui.clone();
                 glib::timeout_add_local_once(Duration::from_millis(60), move || {
-                    view_retry.set_active(active_retry.get(), true);
+                    let Some(ui) = weak_retry.upgrade() else {
+                        return;
+                    };
+                    if !ui.player.is_request(request) || !ui.is_lyrics_sheet_open() {
+                        return;
+                    }
+                    let active = ui.player.active_lyric.get();
+                    ui.player.sheet_lyrics.set_active(active, true);
                 });
             }
         });
@@ -72,12 +87,20 @@ impl Player {
                 });
                 self.active_lyric.set(next_active);
                 self.update_lyric_highlight(true);
-                let main_view = self.lyrics_view.clone();
-                let sheet_view = self.sheet_lyrics.clone();
-                glib::idle_add_local_once(move || {
-                    main_view.set_active(next_active, true);
-                    sheet_view.set_active(next_active, true);
-                });
+                if let Some(weak_ui) = self.ui_ref.borrow().clone() {
+                    let request = self.request.get();
+                    glib::idle_add_local_once(move || {
+                        let Some(ui) = weak_ui.upgrade() else {
+                            return;
+                        };
+                        if !ui.player.is_request(request) {
+                            return;
+                        }
+                        let active = ui.player.active_lyric.get();
+                        ui.player.lyrics_view.set_active(active, true);
+                        ui.player.sheet_lyrics.set_active(active, true);
+                    });
+                }
             }
             Ok(None) => {
                 self.lyrics.replace(None);

@@ -86,6 +86,7 @@ impl Pending {
             },
         )?;
         out.flush()?;
+        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         Ok(pending)
     }
 

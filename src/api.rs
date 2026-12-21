@@ -114,6 +114,7 @@ pub struct Api {
     stream_http: reqwest::Client,
     songs: Arc<Mutex<HashMap<String, Song>>>,
     lyrics_cache: Arc<Mutex<HashMap<String, Option<crate::lyrics::TrackLyrics>>>>,
+    credential_writes: Arc<session::CredentialWrites>,
     liked_cache: Arc<Mutex<LikedCache>>,
     playlist_cache: Arc<Mutex<PlaylistCache>>,
 }
@@ -148,6 +149,7 @@ impl Api {
             stream_http,
             songs: Arc::new(Mutex::new(HashMap::new())),
             lyrics_cache: Arc::new(Mutex::new(HashMap::new())),
+            credential_writes: Arc::default(),
             liked_cache: Arc::new(Mutex::new(LikedCache::default())),
             playlist_cache: Arc::new(Mutex::new(PlaylistCache::default())),
         })

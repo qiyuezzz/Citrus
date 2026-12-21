@@ -107,41 +107,41 @@ pub fn safe_asset_filename(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+' | b'~'))
 }
 
-fn arch_tokens(arch: &str) -> &'static [&'static str] {
-    match arch {
-        "x86_64" => &["x86_64", "amd64"],
-        "aarch64" => &["aarch64", "arm64"],
-        _ => &[],
-    }
-}
-
 pub fn select_package_asset(
     assets: &[ReleaseAsset],
     format: PackageFormat,
     arch: &str,
 ) -> Option<ReleaseAsset> {
     let ext = format.extension()?;
-    let matching: Vec<&ReleaseAsset> = assets
-        .iter()
-        .filter(|asset| {
-            asset.name.to_ascii_lowercase().ends_with(ext)
-                && safe_asset_filename(&asset.name)
-                && allowed_github_url(&asset.download_url)
-        })
-        .collect();
-    if matching.is_empty() {
-        return None;
+    let mut generic = None;
+    for asset in assets {
+        if !safe_asset_filename(&asset.name) || !allowed_github_url(&asset.download_url) {
+            continue;
+        }
+        let lower = asset.name.to_ascii_lowercase();
+        let Some(stem) = lower.strip_suffix(ext) else {
+            continue;
+        };
+        // 只识别扩展名前的完整架构字段，保留 x86_64 中的下划线。
+        let matches = |token: &str| {
+            stem.strip_suffix(token)
+                .is_some_and(|prefix| prefix.ends_with(['.', '_', '-']))
+        };
+        if (!arch.is_empty() && matches(arch))
+            || match arch {
+                "x86_64" => matches("amd64"),
+                "aarch64" => matches("arm64"),
+                "x86" => matches("i386") || matches("i686"),
+                _ => false,
+            }
+        {
+            return Some(asset.clone());
+        }
+        if matches("noarch") || matches("all") {
+            generic.get_or_insert(asset);
+        }
     }
-    let tokens = arch_tokens(arch);
-    if !tokens.is_empty()
-        && let Some(found) = matching.iter().find(|asset| {
-            let lower = asset.name.to_ascii_lowercase();
-            tokens.iter().any(|token| lower.contains(token))
-        })
-    {
-        return Some((*found).clone());
-    }
-    Some(matching[0].clone())
+    generic.cloned()
 }
 
 pub fn parse_latest_release(
@@ -646,6 +646,60 @@ mod tests {
                 .as_ref()
                 .map(|a| a.name.as_str()),
             Some("citrus_0.2.0-1_arm64.deb")
+        );
+
+        let package = |arch: &str| ReleaseAsset {
+            name: format!("citrus_1_{arch}.deb"),
+            download_url: format!(
+                "https://github.com/qiyuezzz/Citrus/releases/download/v1/citrus_1_{arch}.deb"
+            ),
+            size: 100,
+        };
+        let select =
+            |assets: &[ReleaseAsset], arch| select_package_asset(assets, PackageFormat::Deb, arch);
+        assert_eq!(
+            select(&[package("armhf"), package("notamd64")], "x86_64"),
+            None
+        );
+        assert_eq!(
+            select(&[package("all"), package("riscv64")], "riscv64"),
+            Some(package("riscv64"))
+        );
+        assert_eq!(select(&[package("all")], "x86_64"), Some(package("all")));
+
+        let amd64_only = vec![ReleaseAsset {
+            name: "citrus_0.2.0-1_amd64.deb".into(),
+            download_url: "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/citrus_0.2.0-1_amd64.deb".into(),
+            size: 100,
+        }];
+        assert_eq!(
+            select_package_asset(&amd64_only, PackageFormat::Deb, "aarch64"),
+            None
+        );
+
+        let multi_arch = vec![
+            amd64_only[0].clone(),
+            ReleaseAsset {
+                name: "citrus_0.2.0-1_arm64.deb".into(),
+                download_url: "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/citrus_0.2.0-1_arm64.deb".into(),
+                size: 100,
+            },
+        ];
+        assert_eq!(
+            select_package_asset(&multi_arch, PackageFormat::Deb, "riscv64"),
+            None
+        );
+
+        let noarch = vec![ReleaseAsset {
+            name: "citrus-0.2.0-1.noarch.rpm".into(),
+            download_url: "https://github.com/qiyuezzz/Citrus/releases/download/v0.2.0/citrus-0.2.0-1.noarch.rpm".into(),
+            size: 100,
+        }];
+        assert_eq!(
+            select_package_asset(&noarch, PackageFormat::Rpm, "riscv64")
+                .as_ref()
+                .map(|a| a.name.as_str()),
+            Some("citrus-0.2.0-1.noarch.rpm")
         );
     }
 

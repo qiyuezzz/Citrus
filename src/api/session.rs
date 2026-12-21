@@ -6,6 +6,10 @@ use qqmusic_api::auth::{
 };
 use qqmusic_api::models::login::{QR, QRCodeLoginEvents, QRLoginType};
 use qqmusic_api::{CancellationToken, Credential, ErrorCategory, OAuthLoginProvider};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SERVICE: &str = crate::APP_ID;
@@ -36,10 +40,38 @@ pub struct AccountProfile {
     pub avatar_url: Option<String>,
 }
 
+#[derive(Default)]
+pub(super) struct CredentialWrites {
+    revision: AtomicU64,
+    lock: tokio::sync::Mutex<()>,
+}
+
+impl CredentialWrites {
+    // 在调用线程分配序号，避免运行时调度颠倒登录与退出的顺序。
+    fn schedule<F>(
+        self: &Arc<Self>,
+        write: F,
+    ) -> impl Future<Output = std::result::Result<(), String>> + use<F>
+    where
+        F: Future<Output = std::result::Result<(), String>>,
+    {
+        let state = self.clone();
+        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        async move {
+            let _guard = state.lock.lock().await;
+            if state.revision.load(Ordering::SeqCst) != revision {
+                return Err("登录状态已变更".into());
+            }
+            write.await
+        }
+    }
+}
+
 impl Api {
-    pub async fn restore_session(&self) -> Option<(Credential, AccountProfile)> {
+    pub async fn restore_session(&self) -> Option<(Credential, AccountProfile, bool)> {
         let cred = load_saved_credential().await?;
-        let mut cred = if cred.is_expired() {
+        let was_refreshed = cred.is_expired();
+        let mut cred = if was_refreshed {
             match self.client.login.refresh_credential(Some(&cred)).await {
                 Ok(new_cred) => new_cred,
                 Err(_) => return None,
@@ -47,14 +79,15 @@ impl Api {
         } else {
             cred
         };
+        let prev_euin = cred.encrypt_uin.clone();
         let profile = self
             .client
             .user
             .get_current_profile(&cred, CancellationToken::new())
             .await;
         let account = account_from_profile(&mut cred, profile).ok()?;
-        save_credential(Some(cred.clone())).await;
-        Some((cred, account))
+        let needs_save = was_refreshed || cred.encrypt_uin != prev_euin;
+        Some((cred, account, needs_save))
     }
 
     pub async fn exchange_oauth_code(&self, code: &str) -> Result<(Credential, AccountProfile)> {
@@ -148,11 +181,18 @@ impl Api {
             .get_current_profile(&credential, CancellationToken::new())
             .await;
         let account = account_from_profile(&mut credential, profile)?;
-        save_credential(Some(credential.clone())).await;
         Ok((credential, account))
     }
 
-    pub async fn logout(&self) {
+    pub fn persist_credential(
+        &self,
+        credential: Credential,
+    ) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        self.credential_writes
+            .schedule(save_credential(Some(credential)))
+    }
+
+    pub fn logout(&self) -> impl Future<Output = std::result::Result<(), String>> + use<> {
         self.liked_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -161,7 +201,7 @@ impl Api {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        save_credential(None).await;
+        self.credential_writes.schedule(save_credential(None))
     }
 }
 
@@ -207,20 +247,25 @@ async fn load_saved_credential() -> Option<Credential> {
     None
 }
 
-async fn save_credential(credential: Option<Credential>) {
-    let Ok(keyring) = oo7::Keyring::new().await else {
-        return;
-    };
+async fn save_credential(credential: Option<Credential>) -> std::result::Result<(), String> {
+    let keyring = oo7::Keyring::new()
+        .await
+        .map_err(|_| "无法访问系统凭据库".to_owned())?;
     let attrs = secret_attributes();
     if let Some(credential) = credential {
-        if let Ok(secret) = serde_json::to_vec(&credential) {
-            let _ = keyring
-                .create_item(SECRET_LABEL, &attrs, secret, true)
-                .await;
-        }
+        let secret =
+            serde_json::to_vec(&credential).map_err(|_| "无法序列化登录凭据".to_owned())?;
+        keyring
+            .create_item(SECRET_LABEL, &attrs, secret, true)
+            .await
+            .map_err(|_| "无法保存登录凭据到系统凭据库".to_owned())?;
     } else {
-        let _ = keyring.delete(&attrs).await;
+        keyring
+            .delete(&attrs)
+            .await
+            .map_err(|_| "无法从系统凭据库移除登录凭据".to_owned())?;
     }
+    Ok(())
 }
 
 fn now_ms() -> u64 {
@@ -228,4 +273,35 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[test]
+fn credential_writes_skip_stale_tasks_and_serialize_in_flight_changes() {
+    let state = Arc::new(CredentialWrites::default());
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let stale = state.schedule(async { panic!("stale login wrote credentials") });
+            let value = std::cell::Cell::new(0);
+            let login = state.schedule(async {
+                tokio::task::yield_now().await;
+                value.set(1);
+                Ok(())
+            });
+            let logout = async {
+                state
+                    .schedule(async {
+                        assert_eq!(value.get(), 1);
+                        value.set(2);
+                        Ok(())
+                    })
+                    .await
+            };
+            let (a, b) = tokio::join!(biased; login,logout);
+            a.unwrap();
+            b.unwrap();
+            assert!(stale.await.is_err());
+            assert_eq!(value.get(), 2);
+        });
 }

@@ -28,8 +28,8 @@ pub(super) struct LyricsView {
     active_index: Cell<Option<usize>>,
     scroll_animation: RefCell<Option<adw::TimedAnimation>>,
     programmatic_scroll: Cell<bool>,
-    manual_scroll_until: Cell<Option<Instant>>,
-    syncing_trans_toggle: Cell<bool>,
+    manual_scroll_until: Rc<Cell<Option<Instant>>>,
+    syncing_trans_toggle: Rc<Cell<bool>>,
     max_width_chars: i32,
 }
 
@@ -143,8 +143,8 @@ impl LyricsView {
             active_index: Cell::new(None),
             scroll_animation: RefCell::new(None),
             programmatic_scroll: Cell::new(false),
-            manual_scroll_until: Cell::new(None),
-            syncing_trans_toggle: Cell::new(false),
+            manual_scroll_until: Rc::new(Cell::new(None)),
+            syncing_trans_toggle: Rc::new(Cell::new(false)),
             max_width_chars,
         });
 
@@ -172,7 +172,7 @@ impl LyricsView {
         FSeek: Fn(u64) + 'static,
         FTrans: Fn(bool) + 'static,
     {
-        let manual_scroll = self.manual_scroll_until.clone();
+        let manual_scroll = Rc::clone(&self.manual_scroll_until);
         self.list.connect_row_activated(move |_, row| {
             let Ok(idx) = usize::try_from(row.index()) else {
                 return;
@@ -188,7 +188,7 @@ impl LyricsView {
             }
         });
 
-        let syncing = self.syncing_trans_toggle.clone();
+        let syncing = Rc::clone(&self.syncing_trans_toggle);
         self.trans_toggle.connect_toggled(move |btn| {
             if !syncing.get() {
                 on_toggle_trans(btn.is_active());
@@ -434,24 +434,36 @@ fn lyric_follow_can_be_interrupted() {
         .unwrap()
         .set_gtk_enable_animations(true);
     let view = LyricsView::new(false, 32, false);
+    let trans_toggles = Rc::new(Cell::new(0usize));
+    let trans_toggles_cb = Rc::clone(&trans_toggles);
+    let data = Rc::new(RefCell::new(Some(TrackLyrics {
+        lines: (0..60)
+            .map(|i| crate::lyrics::LyricEntry {
+                start_ms: Some(i * 1000),
+                text: format!("Line {i}"),
+                translation: Some(format!("Trans {i}")),
+            })
+            .collect(),
+        has_translation: true,
+        ..Default::default()
+    })));
+    let sought = Rc::new(Cell::new(None));
+    let target = sought.clone();
+    view.connect_controls(
+        data.clone(),
+        move |ms| target.set(Some(ms)),
+        move |_| {
+            trans_toggles_cb.set(trans_toggles_cb.get() + 1);
+        },
+    );
     let window = gtk::Window::builder()
         .default_width(320)
         .default_height(300)
         .child(&view.root)
         .build();
-    view.set_lyrics(
-        &TrackLyrics {
-            lines: (0..60)
-                .map(|i| crate::lyrics::LyricEntry {
-                    start_ms: Some(i * 1000),
-                    text: format!("Line {i}"),
-                    translation: None,
-                })
-                .collect(),
-            ..Default::default()
-        },
-        false,
-    );
+    view.set_lyrics(data.borrow().as_ref().unwrap(), true);
+    view.set_translation_visible(false);
+    assert_eq!(trans_toggles.get(), 0);
     window.present();
     let settle = |ms| {
         gtk::glib::MainContext::default()
@@ -474,9 +486,15 @@ fn lyric_follow_can_be_interrupted() {
     assert!(view.scroll_animation.borrow().is_some());
     adj.set_value(15.0);
     assert!(view.scroll_animation.borrow().is_none());
+    assert!(view.manual_scroll_until.get().is_some());
+    view.list.row_at_index(24).unwrap().activate();
+    assert_eq!(sought.get(), Some(24_000));
+    assert!(view.manual_scroll_until.get().is_none());
+    adj.set_value(16.0);
+    assert!(view.manual_scroll_until.get().is_some());
     view.set_active(Some(24), false);
     settle(320);
-    assert_eq!(adj.value(), 15.0);
+    assert_eq!(adj.value(), 16.0);
     view.set_active(Some(24), true);
     assert!(adj.value() > 15.0);
     view.set_active(Some(25), false);

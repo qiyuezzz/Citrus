@@ -11,6 +11,11 @@ use std::rc::Rc;
 impl Ui {
     pub fn play_queue(self: &Rc<Self>, queue: Rc<Vec<Track>>, index: usize) -> u64 {
         let len = queue.len();
+        if index >= len {
+            self.player.clear();
+            self.clear_queue_feed();
+            return self.player.current_queue_id();
+        }
         let queue_id = self.player.queue_id.get() + 1;
         self.player.queue_id.set(queue_id);
         self.player.deferred_session.take();

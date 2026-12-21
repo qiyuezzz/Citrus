@@ -202,8 +202,10 @@ impl Target {
                 return;
             };
             ui.theme.set_texture(texture);
-            if let Some((_, Some(uri))) = cover {
-                ui.player.set_mpris_art_url(Some(uri.clone()));
+            match cover {
+                Some((_, Some(uri))) => ui.player.set_mpris_art_url(Some(uri.clone())),
+                None => ui.player.set_mpris_art_url(None),
+                Some((_, None)) => {}
             }
         }
         for pic in self.pictures {

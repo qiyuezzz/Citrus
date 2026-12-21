@@ -191,13 +191,10 @@ impl OpenedAudio {
             .and_then(parse_content_range);
 
         let (next_offset, total_len) = if let Some((start, range_total)) = range_info {
-            let total = range_total.or_else(|| {
-                if start == 0 {
-                    response.content_length()
-                } else {
-                    None
-                }
-            });
+            if start != 0 {
+                return Err("HTTP server returned unexpected partial range".to_owned());
+            }
+            let total = range_total.or_else(|| response.content_length());
             (start, total)
         } else {
             (0, response.content_length())

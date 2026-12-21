@@ -34,7 +34,7 @@ impl TrackLyrics {
             .into_iter()
             .filter_map(|line| {
                 let text = line.text.trim().to_owned();
-                if text.is_empty() {
+                if text.is_empty() || (timed && text == "//") {
                     return None;
                 }
                 let start_ms = if timed {
@@ -117,7 +117,7 @@ impl TrackLyrics {
             .into_iter()
             .filter_map(|line| {
                 let text = line.text.trim().to_owned();
-                if text.is_empty() {
+                if text.is_empty() || (timed && text == "//") {
                     return None;
                 }
                 let start_ms = if timed {
@@ -221,14 +221,14 @@ fn extract_offset_ms(raw: &str, parsed_offset: i64) -> i64 {
     if parsed_offset != 0 {
         return parsed_offset;
     }
+    const TAG: &str = "[offset:";
     raw.lines()
         .find_map(|line| {
-            let trimmed = line.trim();
-            let rest = trimmed
-                .strip_prefix("[offset:")
-                .or_else(|| trimmed.strip_prefix("[OFFSET:"))?;
-            let value = rest.strip_suffix(']')?.trim();
-            value.parse::<i64>().ok()
+            let lower = line.to_ascii_lowercase();
+            let start = lower.find(TAG)? + TAG.len();
+            let rest = line.get(start..)?;
+            let end = rest.find(']')?;
+            rest[..end].trim().parse::<i64>().ok()
         })
         .unwrap_or(0)
 }
@@ -392,5 +392,26 @@ mod tests {
             TrackLyrics::decode_local_bytes(utf8_bom).as_deref(),
             Some("[00:03.00]Line")
         );
+    }
+
+    #[test]
+    fn skips_local_bilingual_placeholder_and_parses_mixed_or_inline_offset() {
+        let lrc = "[00:01.00]Hello\n[00:01.00]//\n[00:05.00]World\n";
+        let parsed = TrackLyrics::from_local_text(lrc).expect("parsed bilingual local lrc");
+        assert!(!parsed.has_translation);
+        assert_eq!(parsed.lines.len(), 2);
+        assert_eq!(parsed.active_index(1000), Some(0));
+        assert_eq!(parsed.active_line_text(Some(0)).as_deref(), Some("Hello"));
+
+        let mixed = TrackLyrics::from_local_text("[Offset:500]\n[00:01.00]Hello\n").unwrap();
+        assert_eq!(mixed.lines[0].start_ms, Some(500));
+
+        let qrc_xml = "<QrcInfos><LyricInfo><LyricContent>[offset:500]\n[1000,2000]Hello(1000,500)\n</LyricContent></LyricInfo></QrcInfos>";
+        let resp = GetLyricResponse {
+            lyric: gtk::glib::base64_encode(qrc_xml.as_bytes()).to_string(),
+            ..Default::default()
+        };
+        let qrc = TrackLyrics::from_response(&resp).expect("parsed qrc with inline offset");
+        assert_eq!(qrc.lines[0].start_ms, Some(500));
     }
 }
