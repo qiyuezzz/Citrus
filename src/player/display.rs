@@ -161,7 +161,8 @@ impl Player {
             self.seek_target.set(None);
         }
         let pos_secs = position as u64;
-        if self.last_elapsed_secs.replace(Some(pos_secs)) != Some(pos_secs) {
+        let elapsed_changed = self.last_elapsed_secs.replace(Some(pos_secs)) != Some(pos_secs);
+        if elapsed_changed {
             let pos_text = time(pos_secs);
             self.elapsed.set_text(&pos_text);
             self.sheet_elapsed.set_text(&pos_text);
@@ -170,6 +171,17 @@ impl Player {
         let lyric_changed = self.sync_lyric_position(self.current_lyric_position_ms());
         if total_changed || seekable_changed || (lyric_changed && self.top_bar_lyrics.get()) {
             self.sync_mpris();
+        }
+        if elapsed_changed
+            && media.is_playing()
+            && super::preload::should_preload(position, duration)
+            && let Some(ui) = self
+                .ui_ref
+                .borrow()
+                .as_ref()
+                .and_then(std::rc::Weak::upgrade)
+        {
+            ui.maybe_preload_next();
         }
     }
 }

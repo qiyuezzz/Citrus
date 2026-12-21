@@ -217,6 +217,7 @@ impl Ui {
         self.settings_writer.save(Settings {
             cover_gradient: self.theme.is_enabled(),
             top_bar_lyrics: self.player.top_bar_lyrics(),
+            preload_next: self.player.preload_next(),
             play_in_background: self.play_in_background.get(),
             auto_check_updates: self.auto_check_updates.get(),
             remember_window_size: self.remember_window_size.get(),
@@ -240,6 +241,15 @@ impl Ui {
 
     pub fn set_top_bar_lyrics(&self, enabled: bool) {
         self.player.set_top_bar_lyrics(enabled);
+        self.save_settings();
+    }
+
+    pub fn preload_next(&self) -> bool {
+        self.player.preload_next()
+    }
+
+    pub fn set_preload_next(&self, enabled: bool) {
+        self.player.set_preload_next(enabled);
         self.save_settings();
     }
 

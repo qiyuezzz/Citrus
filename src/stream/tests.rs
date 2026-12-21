@@ -76,14 +76,16 @@ fn spawn_test_server(
                     .and_then(|l| l.split_whitespace().nth(1))
                     .unwrap_or("/");
                 let mut range_start = None;
+                let mut range_end = None;
                 for line in req.lines() {
                     if let Some((k, v)) = line.split_once(':')
                         && k.eq_ignore_ascii_case("range")
                         && let Some(spec) = v.trim().strip_prefix("bytes=")
-                        && let Some((s, _)) = spec.split_once('-')
+                        && let Some((s, end)) = spec.split_once('-')
                         && let Ok(start) = s.parse::<usize>()
                     {
                         range_start = Some(start);
+                        range_end = end.parse::<usize>().ok();
                     }
                 }
 
@@ -202,11 +204,12 @@ fn spawn_test_server(
                             .as_bytes(),
                         );
                     } else {
-                        let slice = &payload[start..];
+                        let end = range_end.unwrap_or(payload.len()-1).min(payload.len()-1);
+                        let slice = &payload[start..=end];
                         let header = format!(
                             "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\n\r\n",
                             start,
-                            payload.len() - 1,
+                            end,
                             payload.len(),
                             slice.len()
                         );
@@ -668,4 +671,120 @@ fn tail_probe_then_seek_back_wakes_prefetch_worker() {
     stream.close(gio::Cancellable::NONE).unwrap();
     let _ = rt.block_on(http.get(url.replace("/audio.bin", "/quit")).send());
     let _ = server.join();
+}
+
+#[test]
+fn preloaded_stream_caps_readahead_until_activated() {
+    for behavior in [ServerBehavior::Normal, ServerBehavior::IgnoreRange] {
+        check_preload(behavior);
+    }
+}
+
+fn check_preload(behavior: ServerBehavior) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let http = reqwest::Client::new();
+    let data: Arc<Vec<u8>> = Arc::new((0..(2 * 1024 * 1024)).map(|i| (i % 229) as u8).collect());
+
+    let (url, _hits, server) = spawn_test_server(data.clone(), behavior);
+    let opened = rt
+        .block_on(OpenedAudio::open_with_mode(
+            http.clone(),
+            url.clone(),
+            rt.handle().clone(),
+            true,
+        ))
+        .unwrap();
+    if matches!(behavior, ServerBehavior::Normal) {
+        assert_eq!(
+            opened.response.content_length(),
+            Some(PRELOAD_READAHEAD_HIGH)
+        );
+        assert_eq!(opened.total_len, Some(data.len() as u64));
+    }
+    let stream = HttpAudioStream::from_opened_preloaded(opened);
+
+    let shared = stream.imp().shared.lock().unwrap().clone().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let sleeping = {
+            let state = shared.state.lock().unwrap();
+            state.worker_sleeping && state.has_byte_at(0) && state.has_byte_at(512 * 1024)
+        };
+        if sleeping || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    {
+        let state = shared.state.lock().unwrap();
+        assert!(state.has_byte_at(0));
+        assert!(state.has_byte_at(512 * 1024));
+        assert!(state.worker_sleeping);
+        assert_eq!(
+            state.chunks.values().map(Vec::len).sum::<usize>(),
+            PRELOAD_READAHEAD_HIGH as usize
+        );
+    }
+
+    assert!(stream.try_activate());
+    let mut received = Vec::with_capacity(data.len());
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let n = stream.read(&mut buf, gio::Cancellable::NONE).unwrap();
+        if n == 0 {
+            break;
+        }
+        received.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(received.len(), data.len());
+    assert_eq!(&received[..], &data[..]);
+
+    stream.close(gio::Cancellable::NONE).unwrap();
+    assert!(!stream.try_activate());
+    let _ = rt.block_on(http.get(url.replace("/audio.bin", "/quit")).send());
+    let _ = server.join();
+}
+
+#[test]
+fn failed_preload_cannot_be_activated() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let http = reqwest::Client::new();
+    let (url, _, server) =
+        spawn_test_server(Arc::new(vec![1; 2097152]), ServerBehavior::ExpireInitialUrl);
+    let opened = rt
+        .block_on(OpenedAudio::open(
+            http.clone(),
+            url.clone(),
+            rt.handle().clone(),
+        ))
+        .unwrap();
+    let stale = url.clone();
+    let stream =
+        HttpAudioStream::from_opened_preloaded(opened.with_url_refresher(Arc::new(move || {
+            let stale = stale.clone();
+            Box::pin(async move { Ok(stale) })
+        })));
+    let shared = stream.imp().shared.lock().unwrap().clone().unwrap();
+    let (state, _) = shared
+        .data_ready
+        .wait_timeout_while(
+            shared.state.lock().unwrap(),
+            Duration::from_secs(4),
+            |state| state.terminal_error.is_none(),
+        )
+        .unwrap();
+    assert!(state.terminal_error.is_some() && state.has_byte_at(0));
+    drop(state);
+    assert!(!stream.try_activate());
+    stream.abort();
+    let _ = rt.block_on(http.get(url.replace("/audio.bin", "/quit")).send());
+    server.join().unwrap();
 }

@@ -240,6 +240,7 @@ impl WindowSize {
 pub struct Settings {
     pub cover_gradient: bool,
     pub top_bar_lyrics: bool,
+    pub preload_next: bool,
     pub play_in_background: bool,
     pub auto_check_updates: bool,
     pub remember_window_size: bool,
@@ -256,6 +257,7 @@ impl Default for Settings {
         Self {
             cover_gradient: true,
             top_bar_lyrics: true,
+            preload_next: true,
             play_in_background: false,
             auto_check_updates: true,
             remember_window_size: true,
@@ -320,6 +322,7 @@ impl Settings {
         Self {
             cover_gradient: value["cover_gradient"].as_bool().unwrap_or(true),
             top_bar_lyrics: value["top_bar_lyrics"].as_bool().unwrap_or(true),
+            preload_next: value["preload_next"].as_bool().unwrap_or(true),
             play_in_background: value["play_in_background"].as_bool().unwrap_or(false),
             auto_check_updates: value["auto_check_updates"].as_bool().unwrap_or(true),
             remember_window_size: value["remember_window_size"].as_bool().unwrap_or(true),
@@ -348,6 +351,7 @@ impl Settings {
         json!({
             "cover_gradient": self.cover_gradient,
             "top_bar_lyrics": self.top_bar_lyrics,
+            "preload_next": self.preload_next,
             "play_in_background": self.play_in_background,
             "auto_check_updates": self.auto_check_updates,
             "remember_window_size": self.remember_window_size,
@@ -549,6 +553,14 @@ pub fn show(ui: &Rc<Ui>) {
         ui.top_bar_lyrics(),
         |ui, enabled| ui.set_top_bar_lyrics(enabled),
     ));
+    general_group.add(&switch_row(
+        ui,
+        "go-next-symbolic",
+        "预加载下一首歌曲",
+        Some("当前歌曲即将播完时提前缓冲下一首音频、封面和歌词，减少切歌等待"),
+        ui.preload_next(),
+        |ui, enabled| ui.set_preload_next(enabled),
+    ));
     page.add(&general_group);
 
     let local_group = adw::PreferencesGroup::builder().title("本地乐库").build();
@@ -683,6 +695,7 @@ mod tests {
     #[test]
     fn settings_default_and_json_roundtrip() {
         let defaults = Settings::default();
+        assert!(defaults.preload_next);
         assert!(!defaults.play_in_background);
         assert!(defaults.auto_check_updates);
         assert!(defaults.remember_window_size);
@@ -696,6 +709,7 @@ mod tests {
         let legacy = Settings::from_json(r#"{"cover_gradient":false,"play_mode":"shuffle"}"#);
         assert!(!legacy.cover_gradient);
         assert!(legacy.top_bar_lyrics);
+        assert!(legacy.preload_next);
         assert!(!legacy.play_in_background);
         assert!(legacy.auto_check_updates);
         assert!(legacy.remember_window_size);
@@ -719,6 +733,7 @@ mod tests {
             let original = Settings {
                 cover_gradient: false,
                 top_bar_lyrics: false,
+                preload_next: flag,
                 play_in_background: flag,
                 auto_check_updates: !flag,
                 remember_window_size: flag,

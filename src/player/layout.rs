@@ -111,7 +111,7 @@ fn build_transport_bar(
 }
 
 impl Player {
-    pub fn new(top_bar_lyrics: bool, play_mode: PlayMode) -> Self {
+    pub fn new(top_bar_lyrics: bool, play_mode: PlayMode, preload_next: bool) -> Self {
         let mode_button = flat_circular_button(play_mode.icon_name(), play_mode.label());
 
         let heart = icon_button("non-starred-symbolic", "登录后可操作红心");
@@ -460,6 +460,8 @@ impl Player {
             active_lyric: Cell::new(None),
             show_translation: Cell::new(true),
             top_bar_lyrics: Cell::new(top_bar_lyrics),
+            preload_next: Cell::new(preload_next),
+            preload: RefCell::new(super::preload::PreloadState::default()),
             mpris: RefCell::new(None),
             mpris_art_url: RefCell::new(None),
         };

@@ -64,12 +64,18 @@ impl Api {
         &self,
         url: &str,
         runtime: tokio::runtime::Handle,
+        preload: bool,
     ) -> Result<crate::stream::OpenedAudio> {
         let valid_url =
             media_url(url).ok_or_else(|| Error::new("音频播放地址无效，请尝试其他歌曲"))?;
-        crate::stream::OpenedAudio::open(self.stream_http.clone(), valid_url.into(), runtime)
-            .await
-            .map_err(|_| Error::new("音频流连接失败，请检查网络或尝试其他歌曲"))
+        crate::stream::OpenedAudio::open_with_mode(
+            self.stream_http.clone(),
+            valid_url.into(),
+            runtime,
+            preload,
+        )
+        .await
+        .map_err(|_| Error::new("音频流连接失败，请检查网络或尝试其他歌曲"))
     }
 
     pub async fn artwork(&self, url: String) -> Option<Vec<u8>> {

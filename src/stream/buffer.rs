@@ -1,15 +1,19 @@
 //! 管理按字节位置索引的分块缓存，为同步读取提供数据，并在缓存不足时唤醒预取任务。
 
 use super::{
-    CHUNK_SIZE, FORWARD_SKIP_REUSE, MAX_CACHED_CHUNKS, READAHEAD_HIGH, READAHEAD_LOW, SharedStream,
-    StreamAbort, StreamState, cancelled_error, failed_error,
+    CHUNK_SIZE, FORWARD_SKIP_REUSE, MAX_CACHED_CHUNKS, READAHEAD_LOW, SharedStream, StreamAbort,
+    StreamState, cancelled_error, failed_error,
 };
 use gtk::{gio, glib};
 use std::collections::HashMap;
 use std::time::Duration;
 
 impl StreamState {
-    pub(super) fn new(total_len: Option<u64>, worker_in_flight: Option<u64>) -> Self {
+    pub(super) fn new(
+        total_len: Option<u64>,
+        worker_in_flight: Option<u64>,
+        readahead_high: u64,
+    ) -> Self {
         Self {
             total_len,
             pos: 0,
@@ -21,8 +25,13 @@ impl StreamState {
             range_supported: true,
             worker_sleeping: false,
             buffered_until: 0,
+            readahead_high,
             terminal_error: None,
         }
+    }
+
+    fn readahead_low(&self) -> u64 {
+        (self.readahead_high / 2).min(READAHEAD_LOW)
     }
 
     pub(super) fn has_byte_at(&self, pos: u64) -> bool {
@@ -55,7 +64,7 @@ impl StreamState {
     fn insert_chunk(&mut self, idx: u64, data: Vec<u8>, anchor_chunk: u64) {
         self.chunks.insert(idx, data);
         let last_idx = self.total_len.map(|t| t.saturating_sub(1) / CHUNK_SIZE);
-        let window_end = anchor_chunk.saturating_add(READAHEAD_HIGH / CHUNK_SIZE);
+        let window_end = anchor_chunk.saturating_add(self.readahead_high / CHUNK_SIZE);
         // 优先淘汰预读窗口外最远的块，尽量保留首尾块，供解码器反复探测文件信息。
         while self.chunks.len() > MAX_CACHED_CHUNKS {
             let victim = self
@@ -138,7 +147,7 @@ impl StreamState {
     fn should_wake_for_readahead(&self) -> bool {
         self.worker_sleeping
             && self.buffered_until != u64::MAX
-            && self.pos.saturating_add(READAHEAD_LOW) >= self.buffered_until
+            && self.pos.saturating_add(self.readahead_low()) >= self.buffered_until
     }
 }
 
@@ -214,7 +223,7 @@ pub(super) fn read_from_shared(
 pub(super) fn wake_worker_if_needed(state: &mut StreamState, shared: &SharedStream) {
     let needs_wake = if state.worker_sleeping {
         state
-            .next_missing_offset(state.pos, state.pos.saturating_add(READAHEAD_HIGH))
+            .next_missing_offset(state.pos, state.pos.saturating_add(state.readahead_high))
             .is_some()
     } else {
         !state.has_byte_at(state.pos)

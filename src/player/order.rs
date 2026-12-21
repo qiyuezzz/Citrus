@@ -152,6 +152,23 @@ impl PlaybackOrder {
         }
     }
 
+    /// 仅查看自然播完后的下一首，不修改随机历史位置，也不提前开启新一轮随机循环。
+    pub(super) fn peek_next_on_ended(&self, queue_len: usize, current: usize) -> Option<usize> {
+        match self.mode {
+            PlayMode::RepeatOne => None,
+            PlayMode::Sequential => (current + 1 < queue_len).then_some(current + 1),
+            PlayMode::Shuffle => {
+                if queue_len <= 1
+                    || self.shuffle_order.len() != queue_len
+                    || self.shuffle_pos + 1 >= self.shuffle_order.len()
+                {
+                    return None;
+                }
+                self.shuffle_order.get(self.shuffle_pos + 1).copied()
+            }
+        }
+    }
+
     /// 自然结束时才执行单曲循环。手动切歌走 `next_manual`，仍能跳到下一首。
     pub(super) fn next_on_ended(&mut self, queue_len: usize, current: usize) -> Option<usize> {
         match self.mode {
@@ -263,5 +280,23 @@ mod tests {
         assert_eq!(shuf.remaining_ahead(4, second), 2);
         shuf.extend_queue(4, 7);
         assert_eq!(shuf.remaining_ahead(7, second), 5);
+    }
+
+    #[test]
+    fn peek_next_on_ended_does_not_mutate_shuffle_position() {
+        let seq = PlaybackOrder::new(PlayMode::Sequential);
+        assert_eq!(seq.peek_next_on_ended(3, 0), Some(1));
+        assert_eq!(seq.peek_next_on_ended(3, 2), None);
+
+        let rep = PlaybackOrder::new(PlayMode::RepeatOne);
+        assert_eq!(rep.peek_next_on_ended(3, 0), None);
+
+        let mut shuf = PlaybackOrder::new(PlayMode::Shuffle);
+        shuf.reset_queue(3, 1);
+        let peeked = shuf.peek_next_on_ended(3, 1).expect("next shuffle track");
+        assert_eq!(shuf.shuffle_pos, 0);
+        assert_eq!(shuf.next_on_ended(3, 1), Some(peeked));
+        let last = shuf.next_on_ended(3, peeked).unwrap();
+        assert_eq!(shuf.peek_next_on_ended(3, last), None);
     }
 }

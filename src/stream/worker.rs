@@ -1,9 +1,9 @@
 //! 在 Tokio 中预取音频字节，处理 Range 请求、读取目标变化、断流重试和过期地址刷新。
 
 use super::{
-    ActiveResponse, CHUNK_SIZE, FORWARD_SKIP_REUSE, MAX_CONSECUTIVE_RETRIES, PROGRESS_RESET_BYTES,
-    READAHEAD_HIGH, RETRY_BACKOFFS_MS, SharedStream, UrlRefresher, parse_content_range,
-    parse_unsatisfied_range_total,
+    ActiveResponse, CHUNK_SIZE, FORWARD_SKIP_REUSE, MAX_CONSECUTIVE_RETRIES,
+    PRELOAD_READAHEAD_HIGH, PROGRESS_RESET_BYTES, RETRY_BACKOFFS_MS, SharedStream, UrlRefresher,
+    parse_content_range, parse_unsatisfied_range_total,
 };
 use reqwest::StatusCode;
 use std::future::Future;
@@ -63,10 +63,20 @@ where
     R: Future<Output = ()> + Unpin,
 {
     loop {
+        let range = if shared
+            .state
+            .lock()
+            .is_ok_and(|state| state.readahead_high == PRELOAD_READAHEAD_HIGH)
+            && target < PRELOAD_READAHEAD_HIGH
+        {
+            format!("bytes={target}-{}", PRELOAD_READAHEAD_HIGH - 1)
+        } else {
+            format!("bytes={target}-")
+        };
         let req = fetcher
             .http
             .get(fetcher.url.as_str())
-            .header(reqwest::header::RANGE, format!("bytes={target}-"))
+            .header(reqwest::header::RANGE, range)
             .send();
 
         let resp = match race_cancel_retarget(cancel_fut, retarget_fut, req).await {
@@ -277,7 +287,7 @@ pub(super) fn spawn_prefetch_worker(
                     state.urgent_pos = None;
                 }
                 let base = state.urgent_pos.unwrap_or(play_pos);
-                let limit = base.saturating_add(READAHEAD_HIGH);
+                let limit = base.saturating_add(state.readahead_high);
                 match state.next_missing_offset(base, limit) {
                     None => {
                         active = None;
@@ -401,7 +411,15 @@ pub(super) fn spawn_prefetch_worker(
 
                     if let Ok(mut state) = shared.state.lock() {
                         let anchor_chunk = state.pos / CHUNK_SIZE;
-                        state.store_bytes(start, &bytes, anchor_chunk);
+                        // 服务器可能忽略 Range。预加载只缓存窗口内的数据，激活后从缺口续读。
+                        let keep = if state.readahead_high == PRELOAD_READAHEAD_HIGH {
+                            bytes
+                                .len()
+                                .min(PRELOAD_READAHEAD_HIGH.saturating_sub(start) as usize)
+                        } else {
+                            bytes.len()
+                        };
+                        state.store_bytes(start, &bytes[..keep], anchor_chunk);
                         state.worker_in_flight = Some(end);
                         if let Some(u) = state.urgent_pos
                             && (state.has_byte_at(u) || state.total_len.is_some_and(|t| u >= t))

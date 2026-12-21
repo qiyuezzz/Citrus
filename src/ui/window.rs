@@ -219,7 +219,11 @@ impl Ui {
         shell.add_css_class("citrus-shell");
         shell.set_bottom_bar_style(adw::ToolbarStyle::Flat);
 
-        let player = Player::new(settings.top_bar_lyrics, settings.play_mode);
+        let player = Player::new(
+            settings.top_bar_lyrics,
+            settings.play_mode,
+            settings.preload_next,
+        );
         let theme = CoverTheme::new(
             shell.clone(),
             player.lyrics_sheet.clone(),

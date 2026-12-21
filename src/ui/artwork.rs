@@ -13,7 +13,7 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore, SemaphorePermit};
 
 impl Ui {
     pub(super) fn artwork_guarded(
@@ -44,6 +44,10 @@ impl Ui {
         );
     }
 
+    pub(crate) fn preload_player_artwork(&self, url: String, guard: Rc<Cell<u64>>, expected: u64) {
+        self.load_artwork(url, &[], Size::Player, None, Some((guard, expected)));
+    }
+
     fn load_artwork(
         &self,
         url: String,
@@ -63,10 +67,12 @@ impl Ui {
             return;
         }
         let cache = self.artwork_cache.clone();
+        let is_preload = pictures.is_empty() && size == Size::Player;
         let target = Target {
             pictures: pictures.iter().map(|p| p.downgrade()).collect(),
             player: player_req.map(|(ui, id)| (Rc::downgrade(ui), id)),
             guard,
+            is_preload,
         };
         let key = (url, size);
         let hit = cache.ready.borrow_mut().get(&key).cloned().filter(|cover| {
@@ -84,31 +90,38 @@ impl Ui {
             target.display(Some(&cover));
             return;
         }
-        {
+        let promotion = {
             let mut pending = cache.pending.borrow_mut();
-            let targets = pending.entry(key.clone()).or_default();
-            targets.push(target);
-            if targets.len() > 1 {
+            let job = pending.entry(key.clone()).or_default();
+            job.targets.push(target);
+            if job.targets.len() > 1 {
+                if player_req.is_some() {
+                    job.promotion.notify_one();
+                }
                 return;
             }
-        }
+            job.promotion.clone()
+        };
         let api = self.api.clone();
         let runtime = self.runtime.clone();
         glib::spawn_future_local(async move {
-            // 为当前歌曲保留独立的下载名额，避免排在整页缩略图之后。
-            let slots = if size == Size::Player {
-                &cache.player_slots
-            } else {
-                &cache.slots
-            };
-            let _permit = slots.acquire().await.expect("artwork semaphore open");
-            if !cache.pending.borrow()[&key].iter().any(Target::alive) {
+            let _permit = cache.acquire_slot(size, is_preload, &promotion).await;
+            if !cache.pending.borrow()[&key]
+                .targets
+                .iter()
+                .any(Target::alive)
+            {
                 cache.pending.borrow_mut().remove(&key);
                 return;
             }
             let url = key.0.clone();
             let cover = runtime.spawn(fetch(api, url, size)).await.ok().flatten();
-            let targets = cache.pending.borrow_mut().remove(&key).unwrap_or_default();
+            let targets = cache
+                .pending
+                .borrow_mut()
+                .remove(&key)
+                .expect("pending artwork")
+                .targets;
             if let Some(value) = cover.as_ref() {
                 cache
                     .ready
@@ -146,9 +159,39 @@ struct Cover {
     blurred: Option<crate::theme::BlurredCover>,
 }
 
+#[derive(Default)]
+struct PendingArtwork {
+    targets: Vec<Target>,
+    promotion: Rc<Notify>,
+}
+
+impl ArtworkCache {
+    async fn acquire_slot(
+        &self,
+        size: Size,
+        preload: bool,
+        promotion: &Notify,
+    ) -> SemaphorePermit<'_> {
+        // 正在排队的预加载转为当前播放时，切换到专用名额，仍只下载一次。
+        if preload {
+            tokio::select! {
+                biased;
+                _ = promotion.notified() => {}
+                permit = self.slots.acquire() => return permit.expect("artwork semaphore open"),
+            }
+        }
+        let slots = if size == Size::Player {
+            &self.player_slots
+        } else {
+            &self.slots
+        };
+        slots.acquire().await.expect("artwork semaphore open")
+    }
+}
+
 pub(super) struct ArtworkCache {
     ready: RefCell<Lru<Cover>>,
-    pending: RefCell<HashMap<Key, Vec<Target>>>,
+    pending: RefCell<HashMap<Key, PendingArtwork>>,
     slots: Semaphore,
     player_slots: Semaphore,
 }
@@ -210,6 +253,7 @@ struct Target {
     pictures: Vec<glib::WeakRef<gtk::Picture>>,
     player: Option<(Weak<Ui>, u64)>,
     guard: Option<(Rc<Cell<u64>>, u64)>,
+    is_preload: bool,
 }
 
 impl Target {
@@ -219,6 +263,9 @@ impl Target {
         {
             return false;
         }
+        if self.is_preload {
+            return true;
+        }
         if let Some((ui, id)) = &self.player {
             return ui.upgrade().is_some_and(|ui| ui.player.is_request(*id));
         }
@@ -226,6 +273,9 @@ impl Target {
     }
 
     fn display(self, cover: Option<&Cover>) {
+        if self.is_preload {
+            return;
+        }
         if let Some((cell, expected)) = &self.guard
             && cell.get() != *expected
         {
@@ -451,9 +501,21 @@ mod tests {
             pictures: Vec::new(),
             player: None,
             guard: Some((Rc::clone(&guard), 1)),
+            is_preload: false,
         };
         guard.set(2);
         assert!(!target.alive());
+
+        let preload_guard = Rc::new(Cell::new(3_u64));
+        let preload_target = Target {
+            pictures: Vec::new(),
+            player: None,
+            guard: Some((Rc::clone(&preload_guard), 3)),
+            is_preload: true,
+        };
+        assert!(preload_target.alive());
+        preload_guard.set(4);
+        assert!(!preload_target.alive());
     }
 
     #[test]
@@ -482,4 +544,28 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn queued_preload_can_use_the_player_slot() {
+    let cache = ArtworkCache::default();
+    let _busy = cache.slots.try_acquire_many(5).unwrap();
+    let promotion = Notify::new();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let acquire = cache.acquire_slot(Size::Player, true, &promotion);
+            tokio::pin!(acquire);
+            tokio::select! {
+                biased;
+                _ = &mut acquire => panic!("预加载提前占用了播放名额"),
+                _ = tokio::task::yield_now() => promotion.notify_one(),
+            }
+            let _permit = tokio::time::timeout(std::time::Duration::from_secs(1), acquire)
+                .await
+                .unwrap();
+            assert_eq!(cache.player_slots.available_permits(), 0);
+        });
 }

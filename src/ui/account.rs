@@ -88,6 +88,7 @@ impl Ui {
     }
 
     pub fn set_account(self: &Rc<Self>, account: Option<Account>) {
+        self.player.clear_preload();
         let epoch = self.account_epoch.get() + 1;
         self.account_epoch.set(epoch);
         self.liked.invalidate();

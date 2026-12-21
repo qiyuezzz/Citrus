@@ -10,6 +10,7 @@ mod lyrics_view;
 mod media;
 mod order;
 mod playback;
+mod preload;
 mod session;
 
 use std::{
@@ -120,6 +121,8 @@ pub struct Player {
     active_lyric: Cell<Option<usize>>,
     show_translation: Cell<bool>,
     top_bar_lyrics: Cell<bool>,
+    preload_next: Cell<bool>,
+    preload: RefCell<preload::PreloadState>,
     mpris: RefCell<Option<MprisService>>,
     mpris_art_url: RefCell<Option<String>>,
 }
@@ -130,6 +133,7 @@ impl Player {
     }
 
     pub fn clear(&self) {
+        self.clear_preload();
         self.resume_us.take();
         self.deferred_session.take();
         self.request.set(self.request.get() + 1);
@@ -191,6 +195,9 @@ impl Player {
             (old_len, new_len)
         };
         self.order.borrow_mut().extend_queue(old_len, new_len);
+        if self.play_mode() == PlayMode::Shuffle {
+            self.clear_preload();
+        }
         self.buttons();
     }
 
@@ -208,11 +215,23 @@ impl Player {
         self.sync_mpris();
     }
 
+    pub fn preload_next(&self) -> bool {
+        self.preload_next.get()
+    }
+
+    pub fn set_preload_next(&self, enabled: bool) {
+        self.preload_next.set(enabled);
+        if !enabled {
+            self.clear_preload();
+        }
+    }
+
     pub fn play_mode(&self) -> PlayMode {
         self.order.borrow().mode()
     }
 
     pub fn set_play_mode(&self, mode: PlayMode) {
+        self.clear_preload();
         let len = self.queue.borrow().len();
         let current = self.index.get();
         self.order.borrow_mut().set_mode(mode, len, current);

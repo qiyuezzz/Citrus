@@ -16,6 +16,7 @@ impl Ui {
             self.clear_queue_feed();
             return self.player.current_queue_id();
         }
+        self.player.clear_preload();
         let queue_id = self.player.queue_id.get() + 1;
         self.player.queue_id.set(queue_id);
         self.player.deferred_session.take();
@@ -95,6 +96,7 @@ impl Ui {
 
     pub fn stop_playback(&self) {
         let player = &self.player;
+        player.clear_preload();
         player.resume_us.take();
         player.request.set(player.request.get() + 1);
         player.cancel_play_task();
@@ -146,6 +148,13 @@ impl Ui {
         let Some(track) = player.queue.borrow().get(index).cloned() else {
             return;
         };
+        let account_epoch = self.account_epoch();
+        let preloaded = if resume.is_none() && !track.is_local() {
+            player.take_preloaded(player.current_queue_id(), index, &track.mid, account_epoch)
+        } else {
+            None
+        };
+        player.clear_preload();
         // 先使旧请求失效再取消任务。已经投递到主线程的回调仍可能执行。
         let request = player.request.get() + 1;
         player.request.set(request);
@@ -249,9 +258,26 @@ impl Ui {
             ui.player.apply_lyrics(result);
         });
 
+        if let Some(preloaded) = preloaded {
+            let artist = if track.artist.is_empty() {
+                "QQ 音乐"
+            } else {
+                &track.artist
+            };
+            let subtitle = if preloaded.preview {
+                format!("{artist} · 试听")
+            } else {
+                artist.to_owned()
+            };
+            player.loading.set(false);
+            player.set_subtitle(&subtitle);
+            player.mount_media(preloaded.stream);
+            player.buttons();
+            return;
+        }
+
         let api = self.api.clone();
         let credential = self.credential();
-        let account_epoch = self.account_epoch();
         let mid = track.mid;
         let runtime = self.runtime.clone();
         let refresh_api = api.clone();
@@ -259,7 +285,7 @@ impl Ui {
         let refresh_cred = credential.clone();
         let handle = self.runtime.spawn(async move {
             let playback = api.playback(&mid, credential.as_ref()).await?;
-            let opened = api.open_audio(&playback.url, runtime).await?;
+            let opened = api.open_audio(&playback.url, runtime, false).await?;
             Ok::<_, crate::api::Error>((playback.preview, opened))
         });
         player.play_task.replace(Some(handle.abort_handle()));
