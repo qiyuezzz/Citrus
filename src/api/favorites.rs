@@ -256,15 +256,24 @@ pub(crate) fn parse_liked_page_songs(bytes: &[u8]) -> Result<Vec<Song>> {
 }
 
 fn parse_song_fan_flag(data: &Value, mid: &str) -> Option<bool> {
-    let flag = data["m_isFan"]
+    let flag = data["m_fan"]
         .get(mid)
+        .or_else(|| data["m_isFan"].get(mid))
         .or_else(|| data["map_isFan"].get(mid))
         .or_else(|| data["v_isFan"].get(0))
         .or_else(|| data["isFan"].get(0))
         .or_else(|| data["is_fan"].get(0))?;
     flag.as_bool()
-        .or_else(|| flag.as_i64().map(|n| n != 0))
-        .or_else(|| flag.as_str().map(|s| s == "1" || s == "true"))
+        .or_else(|| match flag.as_i64() {
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            _ => None,
+        })
+        .or_else(|| match flag.as_str()?.trim() {
+            "1" | "true" => Some(true),
+            "0" | "false" => Some(false),
+            _ => None,
+        })
 }
 
 #[cfg(test)]
@@ -320,6 +329,18 @@ mod tests {
         assert_eq!(songs[0].id, 123);
         assert_eq!(songs[0].mid, "001abc");
 
+        assert_eq!(
+            parse_song_fan_flag(&json!({ "m_fan": { "001abc": true } }), "001abc"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_song_fan_flag(&json!({ "m_fan": { "001abc": false } }), "001abc"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_song_fan_flag(&json!({ "m_fan": { "001abc": "unknown" } }), "001abc"),
+            None
+        );
         assert_eq!(
             parse_song_fan_flag(&json!({ "m_isFan": { "001abc": 1 } }), "001abc"),
             Some(true)

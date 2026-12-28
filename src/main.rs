@@ -84,6 +84,7 @@ fn main() -> glib::ExitCode {
     app.connect_shutdown(move |_| {
         if let Some(ui) = active_shutdown.borrow_mut().take() {
             ui.save_window_size();
+            ui.flush_settings();
             ui.save_playback();
             ui.player.shutdown();
         }
@@ -99,6 +100,7 @@ fn main() -> glib::ExitCode {
         ui.window.connect_close_request(move |_| {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.save_window_size();
+                ui.flush_settings();
                 if ui.should_hide_on_close() {
                     ui.window.set_visible(false);
                     return glib::Propagation::Stop;

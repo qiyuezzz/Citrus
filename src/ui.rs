@@ -306,6 +306,10 @@ impl Ui {
         }
     }
 
+    pub fn flush_settings(&self) {
+        self.settings_writer.flush();
+    }
+
     pub fn available_update(&self) -> Option<crate::update::ReleaseInfo> {
         self.available_update.borrow().clone()
     }

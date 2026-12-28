@@ -395,10 +395,15 @@ impl Settings {
     }
 }
 
-// 后台串行落盘，合并短时间内的多次修改。窗口销毁时先关闭发送端，
+enum SettingsCommand {
+    Save(Settings),
+    Flush(std::sync::mpsc::SyncSender<()>),
+}
+
+// 后台串行落盘，合并短时间内的多次修改。窗口关闭或销毁时支持显式冲刷，
 // 让最后一份设置立即写完，再退出进程。
 pub(crate) struct SettingsWriter {
-    sender: Option<std::sync::mpsc::Sender<Settings>>,
+    sender: Option<std::sync::mpsc::Sender<SettingsCommand>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -408,16 +413,33 @@ impl SettingsWriter {
     }
 
     fn start(path: Option<PathBuf>) -> Self {
-        let (sender, receiver) = std::sync::mpsc::channel::<Settings>();
+        let (sender, receiver) = std::sync::mpsc::channel::<SettingsCommand>();
         let worker = std::thread::spawn(move || {
-            while let Ok(mut latest) = receiver.recv() {
-                while let Ok(next) = receiver.recv_timeout(std::time::Duration::from_millis(80)) {
-                    latest = next;
+            while let Ok(cmd) = receiver.recv() {
+                let (mut latest, mut flush_ack) = match cmd {
+                    SettingsCommand::Save(settings) => (Some(settings), None),
+                    SettingsCommand::Flush(ack) => {
+                        let _ = ack.send(());
+                        continue;
+                    }
+                };
+                loop {
+                    match receiver.recv_timeout(std::time::Duration::from_millis(80)) {
+                        Ok(SettingsCommand::Save(next)) => latest = Some(next),
+                        Ok(SettingsCommand::Flush(ack)) => {
+                            flush_ack = Some(ack);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
                 }
-                if let Some(path) = &path
+                if let (Some(path), Some(latest)) = (&path, latest)
                     && let Err(e) = crate::storage::save_pretty(path, &latest.to_json_value())
                 {
                     eprintln!("无法保存偏好设置：{e}");
+                }
+                if let Some(ack) = flush_ack {
+                    let _ = ack.send(());
                 }
             }
         });
@@ -429,9 +451,19 @@ impl SettingsWriter {
 
     pub fn save(&self, settings: Settings) {
         if let Some(sender) = &self.sender
-            && sender.send(settings).is_err()
+            && sender.send(SettingsCommand::Save(settings)).is_err()
         {
             eprintln!("偏好设置写入线程已停止");
+        }
+    }
+
+    pub fn flush(&self) {
+        let Some(sender) = &self.sender else {
+            return;
+        };
+        let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+        if sender.send(SettingsCommand::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv();
         }
     }
 }
@@ -448,13 +480,23 @@ impl Drop for SettingsWriter {
 }
 
 #[test]
-fn settings_writer_flushes_latest_snapshot_on_shutdown() {
+fn settings_writer_flushes_latest_snapshot_on_flush_and_shutdown() {
     let dir = crate::local::tests::TestDir::new();
     let path = dir.0.join("settings.json");
     let writer = SettingsWriter::start(Some(path.clone()));
+    writer.flush();
     writer.save(Settings::default());
+    let first = Settings {
+        cover_gradient: false,
+        ..Settings::default()
+    };
+    writer.save(first.clone());
+    writer.flush();
+    assert_eq!(Settings::load_from(&path), first);
+
     let latest = Settings {
         cover_gradient: false,
+        top_bar_lyrics: false,
         ..Settings::default()
     };
     writer.save(latest.clone());
