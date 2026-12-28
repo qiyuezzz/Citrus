@@ -156,12 +156,11 @@ impl Ui {
         let liked_sort_menu_model = build_radio_menu("win.liked-sort", &liked_sort_items);
 
         let sidebar_header = adw::HeaderBar::builder()
-            .show_title(false)
+            .show_title(true)
             .show_end_title_buttons(false)
             .build();
         let sidebar_account = SidebarAccountButton::new();
         let sidebar_menu = primary_menu_button();
-        sidebar_header.pack_start(&sidebar_account.button);
         sidebar_header.pack_end(&sidebar_menu);
 
         let sidebar_list = gtk::ListBox::new();
@@ -284,11 +283,17 @@ impl Ui {
             .vexpand(true)
             .child(&sidebar_content)
             .build();
+        let sidebar_footer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        sidebar_footer.add_css_class("sidebar-account-footer");
+        sidebar_footer.append(&sidebar_account.button);
+
         let sidebar_frame = adw::ToolbarView::new();
         sidebar_frame.add_css_class("citrus-sidebar-frame");
         sidebar_frame.set_top_bar_style(adw::ToolbarStyle::Flat);
+        sidebar_frame.set_bottom_bar_style(adw::ToolbarStyle::Flat);
         sidebar_frame.add_top_bar(&sidebar_header);
         sidebar_frame.set_content(Some(&rail_scroll));
+        sidebar_frame.add_bottom_bar(&sidebar_footer);
 
         let sidebar_overlay = gtk::Overlay::new();
         sidebar_overlay.set_child(Some(&theme.drawer_backdrop));
@@ -449,13 +454,27 @@ impl Ui {
             move |split: &adw::OverlaySplitView| {
                 let sidebar_pinned =
                     sidebar_owns_start_title_buttons(split.is_collapsed(), split.shows_sidebar());
+                let start_buttons = gtk::Settings::default()
+                    .and_then(|settings| settings.gtk_decoration_layout())
+                    .map(|layout| start_title_button_count(Some(layout.as_str())))
+                    .unwrap_or(0);
                 sidebar_header.set_show_start_title_buttons(sidebar_pinned);
+                sidebar_header.set_show_title(sidebar_shows_title(sidebar_pinned, start_buttons));
                 content_header.set_show_start_title_buttons(!sidebar_pinned);
             }
         );
         sync_title_buttons(&split);
         split.connect_collapsed_notify(sync_title_buttons.clone());
-        split.connect_show_sidebar_notify(sync_title_buttons);
+        split.connect_show_sidebar_notify(sync_title_buttons.clone());
+        if let Some(gtk_settings) = gtk::Settings::default() {
+            gtk_settings.connect_gtk_decoration_layout_notify(glib::clone!(
+                #[weak]
+                split,
+                move |_| {
+                    sync_title_buttons(&split);
+                }
+            ));
+        }
 
         shell.set_content(Some(&split));
         shell.add_bottom_bar(&player.mini_bar);
@@ -572,9 +591,28 @@ fn sidebar_owns_start_title_buttons(collapsed: bool, show_sidebar: bool) -> bool
     !collapsed && show_sidebar
 }
 
+fn start_title_button_count(layout: Option<&str>) -> usize {
+    let Some(layout) = layout else {
+        return 0;
+    };
+    let start = layout.split(':').next().unwrap_or("");
+    start
+        .split(',')
+        .map(str::trim)
+        .filter(|token| matches!(*token, "close" | "minimize" | "maximize" | "icon"))
+        .count()
+}
+
+fn sidebar_shows_title(sidebar_pinned: bool, start_button_count: usize) -> bool {
+    !sidebar_pinned || start_button_count <= 1
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{COMPACT_BREAKPOINT_PX, MEDIUM_BREAKPOINT_PX, sidebar_owns_start_title_buttons};
+    use super::{
+        COMPACT_BREAKPOINT_PX, MEDIUM_BREAKPOINT_PX, sidebar_owns_start_title_buttons,
+        sidebar_shows_title, start_title_button_count,
+    };
     use crate::settings::{DEFAULT_WINDOW_WIDTH, MIN_WINDOW_WIDTH};
 
     #[test]
@@ -583,6 +621,35 @@ mod tests {
         assert!(!sidebar_owns_start_title_buttons(false, false));
         assert!(!sidebar_owns_start_title_buttons(true, true));
         assert!(!sidebar_owns_start_title_buttons(true, false));
+    }
+
+    #[test]
+    fn sidebar_title_hides_only_when_multiple_left_window_buttons_occupy_header() {
+        assert_eq!(start_title_button_count(None), 0);
+        assert_eq!(
+            start_title_button_count(Some(":minimize,maximize,close")),
+            0
+        );
+        assert_eq!(
+            start_title_button_count(Some("menu:minimize,maximize,close")),
+            0
+        );
+        assert_eq!(start_title_button_count(Some("close:minimize,maximize")), 1);
+        assert_eq!(
+            start_title_button_count(Some("close,minimize,maximize:")),
+            3
+        );
+        assert_eq!(
+            start_title_button_count(Some("close,minimize,maximize:menu")),
+            3
+        );
+        assert_eq!(start_title_button_count(Some("icon,close:")), 2);
+
+        assert!(sidebar_shows_title(true, 0));
+        assert!(sidebar_shows_title(true, 1));
+        assert!(!sidebar_shows_title(true, 2));
+        assert!(!sidebar_shows_title(true, 3));
+        assert!(sidebar_shows_title(false, 3));
     }
 
     #[test]

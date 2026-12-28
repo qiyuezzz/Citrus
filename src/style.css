@@ -226,10 +226,15 @@ button.mini-cover-button:focus-visible .mini-cover-overlay {
   border: 1px solid alpha(black, 0.12);
 }
 
+.sidebar-account-footer {
+  padding: 6px 8px;
+  border-top: 1px solid alpha(currentColor, 0.07);
+}
+
 button.sidebar-account-button {
-  padding: 3px 8px 3px 4px;
-  border-radius: 999px;
-  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  min-height: 40px;
   min-width: 0;
 }
 

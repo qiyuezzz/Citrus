@@ -369,17 +369,21 @@ struct SidebarAccountButton {
 
 impl SidebarAccountButton {
     fn new() -> Self {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row.set_valign(gtk::Align::Center);
-        let avatar = adw::Avatar::new(26, None, true);
+        row.set_hexpand(true);
+        let avatar = adw::Avatar::new(28, None, true);
         let name = label("未登录", "sidebar-account-name");
-        name.set_max_width_chars(12);
+        name.set_hexpand(true);
+        name.set_width_chars(1);
         row.append(&avatar);
         row.append(&name);
 
         let button = gtk::Button::builder()
             .child(&row)
             .action_name("win.qq-account")
+            .hexpand(true)
+            .halign(gtk::Align::Fill)
             .valign(gtk::Align::Center)
             .build();
         button.add_css_class("flat");

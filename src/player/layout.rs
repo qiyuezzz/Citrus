@@ -315,7 +315,7 @@ impl Player {
 
         let sheet_close = flat_circular_button("pan-down-symbolic", "收起 (Esc)");
         let sheet_header = adw::HeaderBar::builder()
-            .show_start_title_buttons(false)
+            .show_start_title_buttons(true)
             .show_end_title_buttons(true)
             .show_title(false)
             .build();
